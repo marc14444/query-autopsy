@@ -222,10 +222,6 @@ export class WebviewReportPresenter implements ReportPresenterPort {
     let applyDisabledReason: string | undefined;
     if (!canApply) {
       applyDisabledReason = 'Index creation handler is not available.';
-    } else if (report.readOnlyLocked) {
-      canApply = false;
-      applyDisabledReason =
-        'Active profile is Read-Only locked. Index creation is disabled.';
     } else if (report.engine === 'duckdb') {
       canApply = false;
       applyDisabledReason =
@@ -234,6 +230,10 @@ export class WebviewReportPresenter implements ReportPresenterPort {
       const cap = this.canApplyIndex();
       canApply = cap.allowed;
       applyDisabledReason = cap.reason;
+    } else if (report.readOnlyLocked) {
+      canApply = false;
+      applyDisabledReason =
+        'Active profile is Read-Only locked. Index creation is disabled.';
     }
 
     return {

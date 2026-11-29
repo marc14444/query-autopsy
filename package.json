@@ -325,13 +325,18 @@
         },
         {
           "command": "queryAutopsy.filterSlowQueries",
-          "when": "view == queryAutopsy.slowQueries",
+          "when": "view == queryAutopsy.slowQueries && queryAutopsy.slowQueriesLoaded",
           "group": "navigation@2"
         },
         {
           "command": "queryAutopsy.toggleSlowQuerySort",
           "when": "view == queryAutopsy.slowQueries",
           "group": "navigation@3"
+        },
+        {
+          "command": "queryAutopsy.toggleCodeLensMode",
+          "when": "view == queryAutopsy.traces || view == queryAutopsy.slowQueries",
+          "group": "secondary@1"
         },
         {
           "command": "queryAutopsy.refreshTraces",
@@ -491,8 +496,8 @@
     "prepublishOnly": "npm run check-types && npm run test && npm run package"
   },
   "dependencies": {
-    "@query-autopsy/core": "1.8.3",
-    "@query-autopsy/executors": "1.8.3",
+    "@query-autopsy/core": "1.8.5",
+    "@query-autopsy/executors": "1.8.5",
     "mysql2": "^3.24.6",
     "pg": "^8.13.1",
     "sql.js": "^1.17.0"

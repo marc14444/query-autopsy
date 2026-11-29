@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
+const vscodeMock = vi.hoisted(() => ({
+  executeCommand: vi.fn().mockResolvedValue(undefined),
+  showQuickPick: vi.fn(),
+  showInputBox: vi.fn(),
+}));
+
 vi.mock('vscode', () => {
   class MockEventEmitter {
     event = vi.fn();
@@ -40,8 +46,13 @@ vi.mock('vscode', () => {
     TreeItemCollapsibleState: { None: 0 },
     MarkdownString: MockMarkdownString,
     ThemeIcon: MockThemeIcon,
+    commands: { executeCommand: vscodeMock.executeCommand },
     workspace: { isTrusted: true },
-    window: { showInformationMessage: vi.fn() },
+    window: {
+      showInformationMessage: vi.fn(),
+      showQuickPick: vscodeMock.showQuickPick,
+      showInputBox: vscodeMock.showInputBox,
+    },
   };
 });
 
@@ -151,6 +162,58 @@ describe('SlowQueriesTreeProvider', () => {
 
     provider.clearFilter();
     expect(provider.getChildren()).toHaveLength(2);
+    expect(vscodeMock.executeCommand).toHaveBeenCalledWith(
+      'setContext',
+      'queryAutopsy.slowQueriesLoaded',
+      true,
+    );
+
+    // Changing database profile calls resetToIdle(), which clears any active filter cleanly
+    provider.setFilter({ badgeFilter: 'filesort', searchQuery: 'orders' });
+    expect(provider.hasActiveFilter()).toBe(true);
+    provider.resetToIdle();
+    expect(provider.hasActiveFilter()).toBe(false);
+    expect(provider.getChildren()).toEqual([]);
+    expect(vscodeMock.executeCommand).toHaveBeenLastCalledWith(
+      'setContext',
+      'queryAutopsy.slowQueriesLoaded',
+      false,
+    );
+
+    // Hides MySQL-only filter badges when loaded entries lack MySQL signals (e.g., PostgreSQL)
+    const pgProvider = new SlowQueriesTreeProvider(
+      {
+        execute: vi.fn().mockResolvedValue({
+          supported: true,
+          entries: [
+            {
+              queryId: 'pg-1',
+              query: 'SELECT * FROM users WHERE id = $1',
+              calls: 10,
+              totalExecTimeMs: 40,
+              meanExecTimeMs: 4,
+              rows: 10,
+              sharedBlksHit: 80,
+              sharedBlksRead: 2,
+            },
+          ],
+        }),
+      },
+      vi.fn().mockResolvedValue(undefined),
+      vi.fn().mockResolvedValue(true),
+      silentLogger,
+      async () => true,
+      () => 25,
+    );
+    await pgProvider.refresh();
+    vscodeMock.showQuickPick.mockResolvedValueOnce(undefined);
+    await pgProvider.promptFilter();
+    const pgPickItems = vscodeMock.showQuickPick.mock.calls[0]?.[0] as Array<{
+      action: string;
+    }>;
+    expect(pgPickItems.some((item) => item.action === 'no-index')).toBe(false);
+
+    pgProvider.dispose();
     provider.dispose();
   });
 });
