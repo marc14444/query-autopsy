@@ -11,6 +11,9 @@ export interface SlowQueryEntry {
   readonly rows: number;
   readonly sharedBlksHit: number;
   readonly sharedBlksRead: number;
+  readonly noIndexUsedCount?: number | undefined;
+  readonly sortRows?: number | undefined;
+  readonly createdTmpTables?: number | undefined;
 }
 
 export type SlowQueryFetchResult =

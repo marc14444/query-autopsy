@@ -482,6 +482,47 @@ describe('@query-autopsy/mcp Zero-Trust Firewall & stdio JSON-RPC', () => {
       diagnostics: Array<{ ruleId: string }>;
     };
     expect(inlineData.diagnostics[0]?.ruleId).toBe('N_PLUS_ONE_BURST');
+
+    // 4. Parameterized ORM traces with bindings: [] still run read-only ESTIMATE via placeholder defaults
+    const paramExec = createMockExecutor();
+    const paramFirewall = new McpFirewallServer({
+      connectionString: 'postgresql://postgres@127.0.0.1:5432/dev',
+      workspaceRoot: workspaceDir,
+      queryExecutor: paramExec,
+    });
+    const paramRes = await paramFirewall.callTool('autopsy_analyze_traces', {
+      traceContent: [
+        JSON.stringify({
+          sql: 'SELECT id FROM items WHERE order_id = $1',
+          bindings: [],
+          requestId: 'r-orm',
+        }),
+        JSON.stringify({
+          sql: 'SELECT id FROM items WHERE order_id = $1',
+          bindings: [],
+          requestId: 'r-orm',
+        }),
+        JSON.stringify({
+          sql: 'SELECT id FROM items WHERE order_id = $1',
+          bindings: [],
+          requestId: 'r-orm',
+        }),
+      ].join('\n'),
+      explainTop: 1,
+    });
+    expect(paramRes.isError).toBeUndefined();
+    const paramData = paramRes.structuredContent as {
+      explainedOffenders: Array<{ usedPlaceholderDefaults?: boolean }>;
+    };
+    expect(paramData.explainedOffenders).toHaveLength(1);
+    expect(paramData.explainedOffenders[0]?.usedPlaceholderDefaults).toBe(true);
+    expect(paramExec.executeExplain).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        mode: 'estimate',
+        parameters: ['1'],
+      }),
+    );
   });
 
   it('forwards --profile analytics to Suppress OLTP Seq Scan noise under HashAggregate via MCP', async () => {

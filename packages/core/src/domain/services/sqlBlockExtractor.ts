@@ -1,7 +1,13 @@
+import type { DatabaseEngine } from '../models/databaseEngine.js';
 import {
   classifySqlStatement,
   extractSqlStatementSpans,
 } from './sqlClassifier.js';
+
+export interface ExtractSqlBlocksOptions {
+  readonly targetEngine?: DatabaseEngine | undefined;
+  readonly includeInterpolatedSqlHeredocs?: boolean | undefined;
+}
 
 export type SqlBlockSourceKind =
   | 'sql-file'
@@ -129,6 +135,7 @@ const PHP_DB_CALL_METHODS = new Set([
   'fetchone',
   'executequery',
   'executestatement',
+  'createnativequery',
   'pg_query',
   'pg_query_params',
   'pg_prepare',
@@ -901,11 +908,15 @@ function extractGoSqlBlocks(
   return blocks;
 }
 
-function normalizePhpPlaceholders(sql: string): string {
+function normalizePhpPlaceholders(
+  sql: string,
+  targetEngine?: DatabaseEngine,
+): string {
   let out = '';
   let i = 0;
   let nextIdx = 1;
   const namedMap = new Map<string, string>();
+  const useQuestionMarks = targetEngine === 'mysql';
 
   while (i < sql.length) {
     const ch = sql[i]!;
@@ -944,12 +955,16 @@ function normalizePhpPlaceholders(sql: string): string {
       const namedMatch = /^:([a-zA-Z_][a-zA-Z0-9_]*)/.exec(sql.slice(i));
       if (namedMatch?.[1]) {
         const key = namedMatch[1];
-        let placeholder = namedMap.get(key);
-        if (!placeholder) {
-          placeholder = `$${nextIdx++}`;
-          namedMap.set(key, placeholder);
+        if (useQuestionMarks) {
+          out += '?';
+        } else {
+          let placeholder = namedMap.get(key);
+          if (!placeholder) {
+            placeholder = `$${nextIdx++}`;
+            namedMap.set(key, placeholder);
+          }
+          out += placeholder;
         }
-        out += placeholder;
         i += namedMatch[0].length;
         continue;
       }
@@ -960,6 +975,13 @@ function normalizePhpPlaceholders(sql: string): string {
   }
 
   return out;
+}
+
+function normalizeInterpolatedPhpSqlHeredoc(raw: string): string {
+  return raw
+    .replace(/\{\$([a-zA-Z_][a-zA-Z0-9_]*)(?:->[a-zA-Z0-9_]+(?:\(\))?)?\}/g, 'php_ident_$1')
+    .replace(/\$\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, 'php_ident_$1')
+    .replace(/\$([a-zA-Z_][a-zA-Z0-9_]*)/g, 'php_ident_$1');
 }
 
 function unescapePhpDoubleQuotedString(raw: string): {
@@ -1044,6 +1066,7 @@ function hasPhpVariableInterpolation(raw: string): boolean {
 function extractPhpSqlBlocks(
   text: string,
   lineOffsets: readonly number[],
+  options?: ExtractSqlBlocksOptions,
 ): readonly DetectedSqlBlock[] {
   const blocks: DetectedSqlBlock[] = [];
   let i = 0;
@@ -1156,12 +1179,25 @@ function extractPhpSqlBlocks(
         }
 
         const rawInner = text.slice(bodyStart, bodyEnd);
-        if (isNowdoc || !hasPhpVariableInterpolation(rawInner)) {
-          const normalized = normalizePhpPlaceholders(rawInner);
+        const hasInterpolation = !isNowdoc && hasPhpVariableInterpolation(rawInner);
+        const isExplicitSqlTag = tag.toUpperCase() === 'SQL';
+        const allowInterpolatedHeredoc =
+          hasInterpolation &&
+          options?.includeInterpolatedSqlHeredocs === true &&
+          (isExplicitSqlTag || pendingSqlComment);
+
+        if (!hasInterpolation || allowInterpolatedHeredoc) {
+          const preparedInner = allowInterpolatedHeredoc
+            ? normalizeInterpolatedPhpSqlHeredoc(rawInner)
+            : rawInner;
+          const normalized = normalizePhpPlaceholders(
+            preparedInner,
+            options?.targetEngine,
+          );
           const hasExplicitContext =
             pendingSqlComment ||
             isInsidePhpDbCall() ||
-            tag.toUpperCase() === 'SQL';
+            isExplicitSqlTag;
           pushBlockIfValid(
             blocks,
             lineOffsets,
@@ -1189,7 +1225,7 @@ function extractPhpSqlBlocks(
         Math.max(startOffset + 1, endOffset - 1),
       );
       const unescaped = unescapePhpSingleQuotedString(rawInner);
-      const normalized = normalizePhpPlaceholders(unescaped);
+      const normalized = normalizePhpPlaceholders(unescaped, options?.targetEngine);
       const hasExplicitContext = pendingSqlComment || isInsidePhpDbCall();
 
       pushBlockIfValid(
@@ -1218,7 +1254,7 @@ function extractPhpSqlBlocks(
       );
       const { value, hasInterpolation } = unescapePhpDoubleQuotedString(rawInner);
       if (!hasInterpolation) {
-        const normalized = normalizePhpPlaceholders(value);
+        const normalized = normalizePhpPlaceholders(value, options?.targetEngine);
         const hasExplicitContext = pendingSqlComment || isInsidePhpDbCall();
         pushBlockIfValid(
           blocks,
@@ -1621,6 +1657,7 @@ export function extractSqlBlocks(
   text: string,
   languageId: string,
   fileName?: string,
+  options?: ExtractSqlBlocksOptions,
 ): readonly DetectedSqlBlock[] {
   if (!text.trim()) {
     return [];
@@ -1656,7 +1693,7 @@ export function extractSqlBlocks(
   }
 
   if (isPhpSource(languageId, fileName)) {
-    return extractPhpSqlBlocks(text, lineOffsets);
+    return extractPhpSqlBlocks(text, lineOffsets, options);
   }
 
   return [];

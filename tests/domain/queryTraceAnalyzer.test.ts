@@ -3,6 +3,7 @@ import {
   computeTraceQueryFingerprint,
   formatTraceAnalysisMarkdown,
   parseQueryTraceStream,
+  resolveTraceExplainParameters,
   selectExplainCandidatesForTrace,
 } from '@query-autopsy/core';
 import { describe, expect, it } from 'vitest';
@@ -152,5 +153,36 @@ describe('queryTraceAnalyzer', () => {
     const candidates = selectExplainCandidatesForTrace(entries, result, 2);
     expect(candidates).toHaveLength(2);
     expect(candidates[0]?.rawSql).toContain('invoices');
+  });
+
+  it('resolves context-aware placeholder bindings when ORM traces omit raw bindings', () => {
+    const emptyRes = resolveTraceExplainParameters('SELECT 1', [], 'mysql');
+    expect(emptyRes).toEqual({ parameters: [], usedPlaceholderDefaults: false });
+
+    const recorded = resolveTraceExplainParameters(
+      'SELECT * FROM users WHERE id = ?',
+      [1],
+      'mysql',
+      [42],
+    );
+    expect(recorded).toEqual({
+      parameters: [42],
+      usedPlaceholderDefaults: false,
+    });
+
+    const mysqlPlaceholders = resolveTraceExplainParameters(
+      'SELECT * FROM compta_preinscription p WHERE p.etat = ? AND p.date_preinscription BETWEEN ? AND ? AND p.external_uuid = ? LIMIT ?',
+      [1, 2, 3, 4, 5],
+      'mysql',
+      [],
+    );
+    expect(mysqlPlaceholders.usedPlaceholderDefaults).toBe(true);
+    expect(mysqlPlaceholders.parameters).toEqual([
+      '1',
+      '2025-01-01',
+      '2025-01-01',
+      '00000000-0000-0000-0000-000000000000',
+      10,
+    ]);
   });
 });

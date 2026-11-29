@@ -167,12 +167,32 @@ export class SlowQueriesTreeProvider
 
     const avgStr = formatDurationMs(entry.meanExecTimeMs);
     const totalStr = formatDurationMs(entry.totalExecTimeMs);
-    item.description = `avg ${avgStr} · ${entry.calls.toLocaleString('en-US')} calls · total ${totalStr}`;
+    const mysqlFlags: string[] = [];
+    if ((entry.noIndexUsedCount ?? 0) > 0) {
+      mysqlFlags.push('no-index');
+    }
+    if ((entry.sortRows ?? 0) > 0) {
+      mysqlFlags.push('filesort');
+    }
+    if ((entry.createdTmpTables ?? 0) > 0) {
+      mysqlFlags.push('tmp-table');
+    }
+    const flagSuffix = mysqlFlags.length > 0 ? ` · [${mysqlFlags.join(', ')}]` : '';
+    item.description = `avg ${avgStr} · ${entry.calls.toLocaleString('en-US')} calls · total ${totalStr}${flagSuffix}`;
 
     const md = new vscode.MarkdownString();
     md.appendMarkdown(
       `**Mean:** \`${avgStr}\` | **Total:** \`${totalStr}\` | **Calls:** \`${entry.calls.toLocaleString('en-US')}\` | **Rows:** \`${entry.rows.toLocaleString('en-US')}\`\n\n`,
     );
+    if (
+      entry.noIndexUsedCount !== undefined ||
+      entry.sortRows !== undefined ||
+      entry.createdTmpTables !== undefined
+    ) {
+      md.appendMarkdown(
+        `**MySQL Signals:** No-Index \`${(entry.noIndexUsedCount ?? 0).toLocaleString('en-US')}\` | Sort Rows \`${(entry.sortRows ?? 0).toLocaleString('en-US')}\` | Tmp Tables \`${(entry.createdTmpTables ?? 0).toLocaleString('en-US')}\`\n\n`,
+      );
+    }
     if (entry.sharedBlksHit + entry.sharedBlksRead > 0) {
       const hitRatio = (
         (entry.sharedBlksHit / (entry.sharedBlksHit + entry.sharedBlksRead)) *
