@@ -63,6 +63,7 @@ export interface McpFirewallOptions {
   readonly statementTimeoutMs?: number | undefined;
   readonly seqScanRowThreshold?: number | undefined;
   readonly workloadProfile?: WorkloadProfile | undefined;
+  readonly warnUnindexedSmallTables?: boolean | undefined;
   readonly redactLiterals?: boolean | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly logger?: LoggerPort | undefined;
@@ -316,6 +317,7 @@ export class McpFirewallServer {
       showRawJson: false,
       redactLiteralsInReports: this.redactLiterals,
       workloadProfile: options.workloadProfile ?? 'auto',
+      warnUnindexedSmallTables: options.warnUnindexedSmallTables ?? true,
     };
 
     this.connectionConfig = new StaticConnectionConfig({

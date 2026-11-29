@@ -584,5 +584,78 @@ describe('@query-autopsy/cli', () => {
     };
     expect(doctrineCheckOut.checkedCount).toBe(1);
     expect(doctrineCheckOut.passed).toBe(true);
+
+    // Verify small-table unindexed scan hint and --no-small-table-scans opt-out in CLI
+    const makeSmallMysqlIo = (): { io: CliIo; getStdout: () => string } => {
+      const base = createTestIo();
+      return {
+        getStdout: base.getStdout,
+        io: {
+          ...base.io,
+          createExecutor: () => ({
+            testConnection: async () => ({ serverVersion: '8.0.45' }),
+            executeCreateIndex: async () => undefined,
+            simulateHypotheticalIndex: async () => {
+              throw new Error('not supported');
+            },
+            dispose: async () => undefined,
+            executeExplain: async () =>
+              JSON.stringify({
+                query_block: {
+                  select_id: 1,
+                  table: {
+                    table_name: 'compta_preinscription',
+                    access_type: 'ALL',
+                    rows_examined_per_scan: 120,
+                    rows_produced_per_join: 10,
+                    attached_condition: "(`db_willy`.`compta_preinscription`.`etat` = 'VALIDE')",
+                  },
+                },
+              }),
+          }),
+        },
+      };
+    };
+
+    const smallScanOnIo = makeSmallMysqlIo();
+    const smallScanOnCode = await runCli(
+      [
+        'explain',
+        '--uri',
+        'mysql://root@127.0.0.1:3306/db_willy',
+        '--sql',
+        'SELECT id FROM compta_preinscription WHERE etat = "VALIDE"',
+        '--format',
+        'json',
+      ],
+      smallScanOnIo.io,
+    );
+    expect(smallScanOnCode).toBe(0);
+    const smallScanOnReport = JSON.parse(smallScanOnIo.getStdout()) as {
+      diagnostics: Array<{ ruleId: string; severity: string }>;
+    };
+    expect(smallScanOnReport.diagnostics[0]?.ruleId).toBe(
+      'UNINDEXED_FILTERED_SCAN_SMALL_TABLE',
+    );
+    expect(smallScanOnReport.diagnostics[0]?.severity).toBe('info');
+
+    const smallScanOffIo = makeSmallMysqlIo();
+    await runCli(
+      [
+        'explain',
+        '--uri',
+        'mysql://root@127.0.0.1:3306/db_willy',
+        '--sql',
+        'SELECT id FROM compta_preinscription WHERE etat = "VALIDE"',
+        '--no-small-table-scans',
+        '--format',
+        'json',
+      ],
+      smallScanOffIo.io,
+    );
+    const smallScanOffReport = JSON.parse(smallScanOffIo.getStdout()) as {
+      diagnostics: Array<{ ruleId: string }>;
+    };
+    expect(smallScanOffReport.diagnostics).toHaveLength(0);
   });
 });

@@ -107,4 +107,53 @@ describe('MySQL Engine Adapter (v0.4.0)', () => {
       true,
     );
   });
+
+  it('flags MySQL Table Scan (ALL) on 20..threshold-1 filtered dev tables as UNINDEXED_FILTERED_SCAN_SMALL_TABLE (info)', () => {
+    const rawSmallJson = JSON.stringify({
+      query_block: {
+        select_id: 1,
+        cost_info: { query_cost: '11.33' },
+        table: {
+          table_name: 'compta_preinscription',
+          access_type: 'ALL',
+          rows_examined_per_scan: 120,
+          rows_produced_per_join: 15,
+          cost_info: {
+            read_cost: '9.83',
+            eval_cost: '1.50',
+            prefix_cost: '11.33',
+          },
+        },
+      },
+    });
+
+    const plan = mysql.parsePlan(rawSmallJson, 'estimate');
+    const findings = mysql.analyzePlan(plan, {
+      seqScanRowThreshold: 1000,
+      sql: "SELECT id FROM compta_preinscription WHERE etat = 'VALIDE'",
+    });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.ruleId).toBe('UNINDEXED_FILTERED_SCAN_SMALL_TABLE');
+    expect(findings[0]?.severity).toBe('info');
+    expect(findings[0]?.indexSuggestion?.sql).toBe(
+      'CREATE INDEX idx_compta_preinscription_etat ON compta_preinscription (etat);',
+    );
+
+    expect(
+      mysql.analyzePlan(plan, {
+        seqScanRowThreshold: 1000,
+        sql: "SELECT id FROM compta_preinscription WHERE etat = 'VALIDE'",
+        warnUnindexedSmallTables: false,
+      }),
+    ).toHaveLength(0);
+
+    // Unfiltered small table must remain clean
+    expect(
+      mysql.analyzePlan(plan, {
+        seqScanRowThreshold: 1000,
+        sql: 'SELECT id FROM compta_preinscription',
+      }),
+    ).toHaveLength(0);
+  });
 });

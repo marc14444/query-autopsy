@@ -11,6 +11,7 @@ export interface RuntimeSettings {
   readonly showRawJson: boolean;
   readonly redactLiteralsInReports?: boolean | undefined;
   readonly workloadProfile?: WorkloadProfile | undefined;
+  readonly warnUnindexedSmallTables?: boolean | undefined;
 }
 
 export interface ConnectionConfigPort {

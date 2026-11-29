@@ -2,7 +2,7 @@
   "name": "query-autopsy",
   "displayName": "QueryAutopsy",
   "description": "X-Ray your PostgreSQL, MySQL, and SQLite queries inside VS Code. Inspect EXPLAIN execution plans, catch Full Table Scans, buffer bottlenecks, and row misestimates.",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "workspaces": [
     "packages/*"
   ],
@@ -144,6 +144,12 @@
         "icon": "$(file-code)"
       },
       {
+        "command": "queryAutopsy.setupTraceBridge",
+        "title": "Setup Runtime Trace Bridge (N+1)",
+        "category": "QueryAutopsy",
+        "icon": "$(plug)"
+      },
+      {
         "command": "queryAutopsy.openTraceSource",
         "title": "Jump to Query Source Line",
         "category": "QueryAutopsy",
@@ -232,14 +238,19 @@
           "group": "navigation@1"
         },
         {
-          "command": "queryAutopsy.openTraceFile",
+          "command": "queryAutopsy.setupTraceBridge",
           "when": "view == queryAutopsy.traces",
           "group": "navigation@2"
         },
         {
-          "command": "queryAutopsy.configureMcp",
+          "command": "queryAutopsy.openTraceFile",
           "when": "view == queryAutopsy.traces",
           "group": "navigation@3"
+        },
+        {
+          "command": "queryAutopsy.configureMcp",
+          "when": "view == queryAutopsy.traces",
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [
@@ -308,6 +319,11 @@
           "enum": ["auto", "oltp", "analytics"],
           "default": "auto",
           "description": "Diagnostic workload focus: 'analytics' suppresses OLTP index recommendations on intentional full-table aggregations and tightens wide SELECT * scan checks."
+        },
+        "queryAutopsy.diagnostics.warnUnindexedSmallTables": {
+          "type": "boolean",
+          "default": true,
+          "description": "Emit informational proactive index hints (UNINDEXED_FILTERED_SCAN_SMALL_TABLE) when filtered sequential/full-table scans hit dev tables between 20 rows and seqScanRowThreshold."
         },
         "queryAutopsy.output.showRawJson": {
           "type": "boolean",

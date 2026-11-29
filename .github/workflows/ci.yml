@@ -55,6 +55,19 @@ jobs:
       - name: Run native PHP Laravel bridge unit tests
         run: php packages/laravel/tests/run.php
 
+  php-symfony-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint PHP sources & validate Symfony Composer manifest
+        run: |
+          find packages/symfony -name '*.php' -print0 | xargs -0 -n1 php -l
+          composer validate --strict --working-dir=packages/symfony
+      - name: Run native PHP Symfony DBAL 3 & DBAL 4 bridge tests
+        run: |
+          php packages/symfony/tests/run.php
+          php packages/symfony/tests/dbal4_contract.php
+
   python-trace-bridge:
     runs-on: ubuntu-latest
     steps:

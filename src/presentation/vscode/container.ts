@@ -49,6 +49,10 @@ import {
   runConfigureMcpCommand,
 } from './commands/configureMcpCommand.js';
 import {
+  runSetupTraceBridgeCommand,
+  SETUP_TRACE_BRIDGE_COMMAND,
+} from './commands/setupTraceBridgeCommand.js';
+import {
   executeInspectionWithUi,
   type InspectionTarget,
   promptForParameters,
@@ -643,6 +647,9 @@ export function createExtensionContainer(
         return;
       }
       await runConfigureMcpCommand(connectionConfig, logger);
+    }),
+    vscode.commands.registerCommand(SETUP_TRACE_BRIDGE_COMMAND, async () => {
+      await runSetupTraceBridgeCommand(logger);
     }),
   );
 

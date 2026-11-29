@@ -8,6 +8,7 @@ export type WorkloadProfile = 'auto' | 'oltp' | 'analytics';
 
 export type DiagnosticRuleId =
   | 'SEQ_SCAN_LARGE_TABLE'
+  | 'UNINDEXED_FILTERED_SCAN_SMALL_TABLE'
   | 'ESR_COMPOSITE_INDEX_OPPORTUNITY'
   | 'NON_SARGABLE_PREDICATE'
   | 'CORRELATED_SUBPLAN'

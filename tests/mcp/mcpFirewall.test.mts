@@ -589,5 +589,53 @@ describe('@query-autopsy/mcp Zero-Trust Firewall & stdio JSON-RPC', () => {
     expect(
       (duckCheckDdl.structuredContent as { safe: boolean; statementKind: string }).safe,
     ).toBe(false);
+
+    // Small-table unindexed scan support & --no-small-table-scans CLI flag
+    expect(parseMcpCliArgs([]).warnUnindexedSmallTables).toBe(true);
+    expect(parseMcpCliArgs(['--no-small-table-scans']).warnUnindexedSmallTables).toBe(
+      false,
+    );
+
+    const smallPgExec = createMockExecutor({
+      executeExplain: async () => [
+        {
+          Plan: {
+            'Node Type': 'Seq Scan',
+            'Relation Name': 'compta_preinscription',
+            'Startup Cost': 0,
+            'Total Cost': 11.33,
+            'Plan Rows': 120,
+            'Plan Width': 16,
+            Filter: "(etat = 'VALIDE'::text)",
+          },
+        },
+      ],
+    });
+    const smallOnFirewall = new McpFirewallServer({
+      connectionString: 'postgresql://postgres@127.0.0.1:5432/dev_db',
+      queryExecutor: smallPgExec,
+    });
+    const smallOnRes = await smallOnFirewall.callTool('autopsy_explain', {
+      sql: "SELECT id FROM compta_preinscription WHERE etat = 'VALIDE'",
+    });
+    expect(
+      (smallOnRes.structuredContent as { diagnostics: Array<{ ruleId: string; severity: string }> })
+        .diagnostics[0],
+    ).toMatchObject({
+      ruleId: 'UNINDEXED_FILTERED_SCAN_SMALL_TABLE',
+      severity: 'info',
+    });
+
+    const smallOffFirewall = new McpFirewallServer({
+      connectionString: 'postgresql://postgres@127.0.0.1:5432/dev_db',
+      queryExecutor: smallPgExec,
+      warnUnindexedSmallTables: false,
+    });
+    const smallOffRes = await smallOffFirewall.callTool('autopsy_explain', {
+      sql: "SELECT id FROM compta_preinscription WHERE etat = 'VALIDE'",
+    });
+    expect(
+      (smallOffRes.structuredContent as { diagnostics: unknown[] }).diagnostics,
+    ).toHaveLength(0);
   });
 });
