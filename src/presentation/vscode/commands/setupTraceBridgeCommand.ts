@@ -40,7 +40,7 @@ return [
 //   redact_bindings: true
 //   trace_path: '%kernel.project_dir%/.query-autopsy/traces.jsonl'
 //
-// 4) Browse endpoints locally, then open the "QueryAutopsy: Runtime Traces (N+1)" Explorer view
+// 4) Browse endpoints locally, then open the QueryAutopsy Activity Bar view -> "Runtime Traces (N+1)"
 //    or run: php bin/console query:autopsy trace --explain-top=5 --uri="$DATABASE_URL"
 `,
   },

@@ -171,6 +171,15 @@ export class SlowQueriesTreeProvider
         | 'clear';
     }
 
+    const hasMysqlSignals =
+      this.state.kind === 'loaded' &&
+      this.state.entries.some(
+        (entry) =>
+          entry.noIndexUsedCount !== undefined ||
+          entry.sortRows !== undefined ||
+          entry.createdTmpTables !== undefined,
+      );
+
     const picked = await vscode.window.showQuickPick<FilterPickItem>(
       [
         {
@@ -180,24 +189,30 @@ export class SlowQueriesTreeProvider
             : 'Filter cached slow queries locally',
           action: 'search',
         },
-        {
-          label: '$(warning) Badge: no-index Only (MySQL)',
-          description: 'Show queries with no_index_used > 0',
-          action: 'no-index',
-        },
-        {
-          label: '$(sort-precedence) Badge: filesort Only (MySQL)',
-          description: 'Show queries performing server sort_rows > 0',
-          action: 'filesort',
-        },
-        {
-          label: '$(database) Badge: tmp-table Only (MySQL)',
-          description: 'Show queries creating temporary tables',
-          action: 'tmp-table',
-        },
+        ...(hasMysqlSignals
+          ? [
+              {
+                label: '$(warning) Badge: no-index Only (MySQL)',
+                description: 'Show queries with no_index_used > 0',
+                action: 'no-index' as const,
+              },
+              {
+                label: '$(sort-precedence) Badge: filesort Only (MySQL)',
+                description: 'Show queries performing server sort_rows > 0',
+                action: 'filesort' as const,
+              },
+              {
+                label: '$(database) Badge: tmp-table Only (MySQL)',
+                description: 'Show queries creating temporary tables',
+                action: 'tmp-table' as const,
+              },
+            ]
+          : []),
         {
           label: '$(list-flat) Show All Slow Queries',
-          description: 'Reset badge filter while keeping text search optional',
+          description: hasMysqlSignals
+            ? 'Reset badge filter while keeping text search optional'
+            : 'Clear badge filter',
           action: 'all',
         },
         ...(this.hasActiveFilter()
@@ -247,8 +262,31 @@ export class SlowQueriesTreeProvider
     });
   }
 
+  private syncSlowQueriesLoadedContext(loadedWithEntries: boolean): void {
+    try {
+      const executeCommand = (
+        vscode.commands as
+          | { executeCommand?: (cmd: string, ...args: unknown[]) => unknown }
+          | undefined
+      )?.executeCommand;
+      if (typeof executeCommand === 'function') {
+        void Promise.resolve(
+          executeCommand(
+            'setContext',
+            'queryAutopsy.slowQueriesLoaded',
+            loadedWithEntries,
+          ),
+        ).catch(() => undefined);
+      }
+    } catch {
+      // Minimal test mocks may omit `vscode.commands`; safe no-op outside VS Code host.
+    }
+  }
+
   resetToIdle(): void {
+    this.filter = { badgeFilter: 'all' };
     this.state = { kind: 'idle' };
+    this.syncSlowQueriesLoadedContext(false);
     this.changeEmitter.fire(undefined);
   }
 
@@ -268,11 +306,13 @@ export class SlowQueriesTreeProvider
         message:
           'Slow Query Explorer is disabled in Untrusted Workspaces. Trust this workspace to query server statistics.',
       };
+      this.syncSlowQueriesLoadedContext(false);
       this.changeEmitter.fire(undefined);
       return;
     }
 
     this.state = { kind: 'loading' };
+    this.syncSlowQueriesLoadedContext(false);
     this.changeEmitter.fire(undefined);
 
     try {
@@ -283,10 +323,13 @@ export class SlowQueriesTreeProvider
 
       if (!result.supported) {
         this.state = { kind: 'unsupported', message: result.reason };
+        this.syncSlowQueriesLoadedContext(false);
       } else {
         this.state = { kind: 'loaded', entries: result.entries };
+        this.syncSlowQueriesLoadedContext(result.entries.length > 0);
       }
     } catch (err) {
+      this.syncSlowQueriesLoadedContext(false);
       if (err instanceof MissingConnectionError) {
         this.state = {
           kind: 'unsupported',

@@ -154,6 +154,28 @@ describe('WebviewReportPresenter APPLY_INDEX & Safety Guards', () => {
       }),
     );
 
+    // Unlocking a report that was originally generated under Read-Only lock re-enables Apply Index live
+    await presenter.present(makeReport({ readOnlyLocked: true }));
+    expect(vscodeMock.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'RENDER_REPORT',
+        payload: expect.objectContaining({
+          canApplyIndex: false,
+        }),
+      }),
+    );
+
+    roLocked = false;
+    await presenter.refreshRender();
+    expect(vscodeMock.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'RENDER_REPORT',
+        payload: expect.objectContaining({
+          canApplyIndex: true,
+        }),
+      }),
+    );
+
     presenter.dispose();
   });
 });
