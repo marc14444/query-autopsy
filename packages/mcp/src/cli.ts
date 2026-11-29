@@ -164,7 +164,7 @@ export async function main(
   }
 
   if (parsed.version) {
-    process.stderr.write('1.8.4\n');
+    process.stderr.write('1.8.5\n');
     return 0;
   }
 

@@ -129,6 +129,11 @@ button {
   font: inherit;
 }
 
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .btn-primary {
   background: var(--qa-btn-bg);
   color: var(--qa-btn-fg);

@@ -16,6 +16,8 @@ export interface WebviewRenderPayload {
   readonly comparison?: PlanComparisonSummary | undefined;
   readonly baselineOptions: readonly BaselineRunOption[];
   readonly selectedBaselineIndex?: number | undefined;
+  readonly canApplyIndex?: boolean | undefined;
+  readonly applyIndexDisabledReason?: string | undefined;
 }
 
 export type ExtensionToWebviewMessage =
@@ -41,6 +43,14 @@ export type WebviewToExtensionMessage =
       readonly payload: {
         readonly querySql: string;
         readonly indexSql: string;
+      };
+    }
+  | {
+      readonly type: 'APPLY_INDEX';
+      readonly payload: {
+        readonly querySql: string;
+        readonly indexSql: string;
+        readonly mode: ExplainMode;
       };
     }
   | {

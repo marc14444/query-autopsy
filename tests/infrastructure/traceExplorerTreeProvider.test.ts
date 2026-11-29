@@ -60,7 +60,6 @@ import type { LoggerPort } from '@query-autopsy/core';
 import type { DiscoveredTraceFile } from '../../src/infrastructure/vscode/workspaceTraceDiscovery.js';
 import {
   ESTIMATE_TRACE_QUERY_COMMAND,
-  OPEN_TRACE_FILE_COMMAND,
   OPEN_TRACE_SOURCE_COMMAND,
   TraceExplorerTreeProvider,
 } from '../../src/presentation/vscode/views/traceExplorerTreeProvider.js';
@@ -80,7 +79,7 @@ const silentLogger: LoggerPort = {
 };
 
 describe('TraceExplorerTreeProvider', () => {
-  it('renders helpful empty state when no .query-autopsy/traces.jsonl exists', async () => {
+  it('returns empty root nodes when no trace file exists so VS Code displays multi-stack viewsWelcome onboarding', async () => {
     const provider = new TraceExplorerTreeProvider({
       discoverFiles: async () => [],
       readTraceFile: async () => '',
@@ -97,14 +96,7 @@ describe('TraceExplorerTreeProvider', () => {
 
     await provider.refresh();
     const roots = provider.getChildren();
-    expect(roots).toHaveLength(1);
-    expect(roots[0]?.kind).toBe('status');
-
-    const item = provider.getTreeItem(roots[0]!);
-    expect(item.label).toContain('No .query-autopsy/traces.jsonl');
-    expect((item.command as { command: string }).command).toBe(
-      OPEN_TRACE_FILE_COMMAND,
-    );
+    expect(roots).toEqual([]);
     provider.dispose();
   });
 

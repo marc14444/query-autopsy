@@ -50,13 +50,13 @@ A query over 20 local seed rows finishes in **1 ms** even with no index — then
 2. Open the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) and run:
    - **`QueryAutopsy: Auto-Detect Local Databases (.env / Docker / SQLite)`** — discovers local `.env`, `docker-compose.yml`, and `.sqlite`/`.db` files automatically; or
    - **`QueryAutopsy: Switch / Configure Database Profile`** — Guided Setup with encrypted OS `SecretStorage` (passwords are never stored in workspace files).
-3. Open any file containing SQL or ORM calls and click the inline **CodeLens** above your query:
+3. Open any file containing SQL or ORM calls and click the inline **CodeLens** above your query (or switch to `queryAutopsy.codeLens.mode: "compact"` in settings):
    - `◈ Estimate Plan` — runs `EXPLAIN` without executing the query.
    - `▶ Inspect Plan (ANALYZE)` — runs `EXPLAIN (ANALYZE, BUFFERS)` safely inside an explicit transaction + timeout + unconditional `ROLLBACK`.
-4. **Test fixes before creating a migration**:
-   - PostgreSQL suggestions include **Simulate (HypoPG)** to test a proposed `CREATE INDEX` in memory (zero disk writes, zero locks) and compare **Before vs After** runs (`ms`, cost, buffer hits, plan shape).
+4. **Test and apply fixes before creating a migration**:
+   - PostgreSQL suggestions include **Simulate (HypoPG)** to test a proposed `CREATE INDEX` in memory (zero disk writes, zero locks); all B-Tree engines also support confirmation-gated **Apply Index & Re-run** directly in the report to inspect **Before vs After** runs (`ms`, cost, buffer hits, plan shape).
    - Click **Copy PR Report (MD)** to paste the benchmark directly into your Pull Request.
-5. **Find database hotspots**: open **Explorer → `QueryAutopsy: Slow Queries`** to inspect the top slowest fingerprints from `pg_stat_statements` (PostgreSQL) or `performance_schema` (MySQL).
+5. **Find database hotspots**: open the **QueryAutopsy** Activity Bar icon → **`Slow Queries (Server)`** to filter and inspect the slowest fingerprints from `pg_stat_statements` (PostgreSQL) or `performance_schema` (MySQL).
 
 **Supported languages, notebooks & ORMs for inline CodeLens and CLI**:
 - **SQL & dbt** (`.sql`, PostgreSQL, MySQL, SQLite, dbt Jinja `{{ ref(...) }}` / `{{ source(...) }}` offline checks)
@@ -128,7 +128,7 @@ Install as a `--dev` Composer package (`APP_ENV=local` / `testing` auto-discover
 > 💡 **1-Click Setup in VS Code**: Click the plug icon (**`Setup Runtime Trace Bridge (N+1)`**) in the `QueryAutopsy: Runtime Traces (N+1)` panel header to auto-detect your stack and copy the install snippet.
 
 **What happens in your editor?**
-Open **Explorer → `QueryAutopsy: Runtime Traces (N+1)`**:
+Open the **QueryAutopsy** Activity Bar icon → **`Runtime Traces (N+1)`**:
 - `N_PLUS_ONE_BURST` and `SLOW_TRACE_QUERY` findings appear live as you hit endpoints or run tests.
 - Click any finding to **Jump to Query Source Line** (`file:line` in TS/Python/PHP/Go) or trigger `EXPLAIN` directly on the offending query.
 
@@ -236,7 +236,7 @@ If you want to hack on QueryAutopsy itself or run the local Docker playground:
 ```bash
 npm run check-types   # Build workspace packages + strict tsc checks (host + webview)
 npm run lint          # ESLint across extension, packages, scripts, and tests
-npm run test          # Vitest suite (146 tests across 34 files, offline)
+npm run test          # Vitest suite (152 tests across 38 files, offline)
 npm run test:e2e      # Live E2E suite against Docker PostgreSQL 16 & MySQL 8.4
 npm run build         # Bundle extension, webview, and sql-wasm.wasm with esbuild
 npm run package:vsix  # Build universal VSIX installer

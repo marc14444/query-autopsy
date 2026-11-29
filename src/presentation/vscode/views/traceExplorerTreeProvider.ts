@@ -495,17 +495,8 @@ export class TraceExplorerTreeProvider
     if (!element) {
       switch (this.state.kind) {
         case 'empty':
-          return [
-            {
-              kind: 'status',
-              label: 'No .query-autopsy/traces.jsonl found',
-              description: 'Click to open a JSONL trace file',
-              tooltip:
-                'Emit traces with marc14444/laravel-query-autopsy or write JSONL lines to .query-autopsy/traces.jsonl, then refresh.',
-              icon: 'file-code',
-              commandId: OPEN_TRACE_FILE_COMMAND,
-            },
-          ];
+          // Returning an empty root list enables VS Code's native `viewsWelcome` onboarding CTAs.
+          return [];
         case 'loading':
           return [
             {

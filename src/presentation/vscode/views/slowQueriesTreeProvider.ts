@@ -10,8 +10,48 @@ import * as vscode from 'vscode';
 
 export const REFRESH_SLOW_QUERIES_COMMAND = 'queryAutopsy.refreshSlowQueries';
 export const TOGGLE_SLOW_QUERY_SORT_COMMAND = 'queryAutopsy.toggleSlowQuerySort';
+export const FILTER_SLOW_QUERIES_COMMAND = 'queryAutopsy.filterSlowQueries';
+export const CLEAR_SLOW_QUERY_FILTER_COMMAND =
+  'queryAutopsy.clearSlowQueryFilter';
 export const INSPECT_SLOW_QUERY_COMMAND = 'queryAutopsy.inspectSlowQuery';
 export const ESTIMATE_SLOW_QUERY_COMMAND = 'queryAutopsy.estimateSlowQuery';
+
+export type SlowQueryBadgeFilter =
+  | 'all'
+  | 'no-index'
+  | 'filesort'
+  | 'tmp-table';
+
+export interface SlowQueryFilterState {
+  readonly searchQuery?: string | undefined;
+  readonly badgeFilter: SlowQueryBadgeFilter;
+}
+
+/**
+ * Filters cached slow query statistics client-side by SQL substring and/or MySQL execution signal badge
+ * without issuing additional database queries.
+ */
+export function filterSlowQueryEntries(
+  entries: readonly SlowQueryEntry[],
+  filter: SlowQueryFilterState,
+): readonly SlowQueryEntry[] {
+  const needle = filter.searchQuery?.trim().toLowerCase() ?? '';
+  return entries.filter((entry) => {
+    if (filter.badgeFilter === 'no-index' && (entry.noIndexUsedCount ?? 0) <= 0) {
+      return false;
+    }
+    if (filter.badgeFilter === 'filesort' && (entry.sortRows ?? 0) <= 0) {
+      return false;
+    }
+    if (filter.badgeFilter === 'tmp-table' && (entry.createdTmpTables ?? 0) <= 0) {
+      return false;
+    }
+    if (needle && !entry.query.toLowerCase().includes(needle)) {
+      return false;
+    }
+    return true;
+  });
+}
 
 export type SlowQueryTreeNode =
   | {
@@ -51,6 +91,7 @@ export class SlowQueriesTreeProvider
   readonly onDidChangeTreeData = this.changeEmitter.event;
 
   private sortBy: SlowQuerySortBy = 'mean_exec_time';
+  private filter: SlowQueryFilterState = { badgeFilter: 'all' };
   private state:
     | { readonly kind: 'idle' }
     | { readonly kind: 'loading' }
@@ -69,10 +110,141 @@ export class SlowQueriesTreeProvider
     private readonly ensureTrustedWorkspace: (
       actionLabel: string,
     ) => Promise<boolean> = async () => vscode.workspace.isTrusted,
+    private readonly getLimit: () => number = () =>
+      Math.max(
+        5,
+        Math.min(
+          100,
+          Math.trunc(
+            vscode.workspace
+              .getConfiguration('queryAutopsy')
+              .get<number>('slowQueries.limit', 25),
+          ),
+        ),
+      ),
   ) {}
 
   getSortLabel(): string {
     return this.sortBy === 'mean_exec_time' ? 'Mean Time' : 'Total Time';
+  }
+
+  hasActiveFilter(): boolean {
+    return (
+      this.filter.badgeFilter !== 'all' ||
+      Boolean(this.filter.searchQuery?.trim())
+    );
+  }
+
+  getFilterSummaryLabel(): string {
+    const parts: string[] = [];
+    if (this.filter.badgeFilter !== 'all') {
+      parts.push(this.filter.badgeFilter);
+    }
+    if (this.filter.searchQuery?.trim()) {
+      parts.push(`"${this.filter.searchQuery.trim()}"`);
+    }
+    return parts.join(' · ');
+  }
+
+  setFilter(next: SlowQueryFilterState): void {
+    const trimmed = next.searchQuery?.trim();
+    this.filter = {
+      badgeFilter: next.badgeFilter,
+      searchQuery: trimmed ? trimmed : undefined,
+    };
+    this.changeEmitter.fire(undefined);
+  }
+
+  clearFilter(): void {
+    this.filter = { badgeFilter: 'all' };
+    this.changeEmitter.fire(undefined);
+  }
+
+  async promptFilter(): Promise<void> {
+    interface FilterPickItem extends vscode.QuickPickItem {
+      readonly action:
+        | 'search'
+        | 'all'
+        | 'no-index'
+        | 'filesort'
+        | 'tmp-table'
+        | 'clear';
+    }
+
+    const picked = await vscode.window.showQuickPick<FilterPickItem>(
+      [
+        {
+          label: '$(search) Search by Table or SQL Keyword...',
+          description: this.filter.searchQuery
+            ? `Current: "${this.filter.searchQuery}"`
+            : 'Filter cached slow queries locally',
+          action: 'search',
+        },
+        {
+          label: '$(warning) Badge: no-index Only (MySQL)',
+          description: 'Show queries with no_index_used > 0',
+          action: 'no-index',
+        },
+        {
+          label: '$(sort-precedence) Badge: filesort Only (MySQL)',
+          description: 'Show queries performing server sort_rows > 0',
+          action: 'filesort',
+        },
+        {
+          label: '$(database) Badge: tmp-table Only (MySQL)',
+          description: 'Show queries creating temporary tables',
+          action: 'tmp-table',
+        },
+        {
+          label: '$(list-flat) Show All Slow Queries',
+          description: 'Reset badge filter while keeping text search optional',
+          action: 'all',
+        },
+        ...(this.hasActiveFilter()
+          ? [
+              {
+                label: '$(clear-all) Clear Active Filters',
+                action: 'clear' as const,
+              },
+            ]
+          : []),
+      ],
+      {
+        title: 'QueryAutopsy: Filter Slow Queries',
+        ignoreFocusOut: true,
+      },
+    );
+
+    if (!picked) {
+      return;
+    }
+
+    if (picked.action === 'clear') {
+      this.clearFilter();
+      return;
+    }
+
+    if (picked.action === 'search') {
+      const searchInput = await vscode.window.showInputBox({
+        title: 'Filter Slow Queries by Table / SQL Substring',
+        placeHolder: 'e.g. orders, compta_preinscription, JOIN',
+        value: this.filter.searchQuery ?? '',
+        ignoreFocusOut: true,
+      });
+      if (searchInput === undefined) {
+        return;
+      }
+      this.setFilter({
+        badgeFilter: this.filter.badgeFilter,
+        searchQuery: searchInput,
+      });
+      return;
+    }
+
+    this.setFilter({
+      badgeFilter: picked.action,
+      searchQuery: this.filter.searchQuery,
+    });
   }
 
   resetToIdle(): void {
@@ -105,7 +277,7 @@ export class SlowQueriesTreeProvider
 
     try {
       const result = await this.fetchSlowQueriesUseCase.execute({
-        limit: 10,
+        limit: this.getLimit(),
         sortBy: this.sortBy,
       });
 
@@ -203,7 +375,9 @@ export class SlowQueriesTreeProvider
       );
     }
     md.appendCodeblock(entry.query, 'sql');
-    md.appendMarkdown('\nClick to open SQL and run EXPLAIN inspection.');
+    md.appendMarkdown(
+      '\nClick to estimate EXPLAIN plan safely (or use context menu for ANALYZE).',
+    );
     item.tooltip = md;
 
     item.iconPath = new vscode.ThemeIcon(
@@ -215,8 +389,8 @@ export class SlowQueriesTreeProvider
     );
     item.contextValue = 'slowQueryEntry';
     item.command = {
-      command: INSPECT_SLOW_QUERY_COMMAND,
-      title: 'Open & Inspect Slow Query',
+      command: ESTIMATE_SLOW_QUERY_COMMAND,
+      title: 'Estimate Slow Query Plan',
       arguments: [element],
     };
 
@@ -230,17 +404,8 @@ export class SlowQueriesTreeProvider
 
     switch (this.state.kind) {
       case 'idle':
-        return [
-          {
-            kind: 'status',
-            label: `Load Top 10 Slow Queries (${this.getSortLabel()})`,
-            description: 'pg_stat_statements / MySQL',
-            tooltip:
-              'Query server slow-query stats on demand (no silent background DB calls)',
-            icon: 'cloud-download',
-            commandId: REFRESH_SLOW_QUERIES_COMMAND,
-          },
-        ];
+        // Empty root list activates VS Code's native `viewsWelcome` buttons until refreshed on demand.
+        return [];
       case 'loading':
         return [
           {
@@ -274,7 +439,7 @@ export class SlowQueriesTreeProvider
             commandId: REFRESH_SLOW_QUERIES_COMMAND,
           },
         ];
-      case 'loaded':
+      case 'loaded': {
         if (this.state.entries.length === 0) {
           return [
             {
@@ -287,10 +452,37 @@ export class SlowQueriesTreeProvider
             },
           ];
         }
-        return this.state.entries.map((entry) => ({
-          kind: 'entry',
-          entry,
-        }));
+
+        const filtered = filterSlowQueryEntries(this.state.entries, this.filter);
+        const nodes: SlowQueryTreeNode[] = [];
+        if (this.hasActiveFilter()) {
+          nodes.push({
+            kind: 'status',
+            label: `Filter: ${this.getFilterSummaryLabel()} (${filtered.length}/${this.state.entries.length})`,
+            description: 'Click to clear',
+            tooltip: 'Click to clear active slow query filter',
+            icon: 'clear-all',
+            commandId: CLEAR_SLOW_QUERY_FILTER_COMMAND,
+          });
+        }
+
+        if (filtered.length === 0) {
+          nodes.push({
+            kind: 'status',
+            label: 'No slow queries match active filter',
+            description: 'Click to clear filter',
+            tooltip: 'Reset search/badge filters to view all loaded queries',
+            icon: 'filter',
+            commandId: CLEAR_SLOW_QUERY_FILTER_COMMAND,
+          });
+          return nodes;
+        }
+
+        for (const entry of filtered) {
+          nodes.push({ kind: 'entry', entry });
+        }
+        return nodes;
+      }
     }
   }
 
