@@ -9,6 +9,7 @@ import {
   classifyPredicateColumns,
   type DiagnosticConfig,
   type DiagnosticRule,
+  evaluateSmallTableUnindexedScan,
   extractFilterColumns,
   nestedLoopHighLoopsRule,
   rowMisestimateRule,
@@ -50,16 +51,28 @@ const mysqlFullTableScanRule: DiagnosticRule = (node, plan, config) => {
       ? Math.round(node.actualRows * loops)
       : Math.round(node.planRows);
 
-  if (scannedRows < config.seqScanRowThreshold) {
-    return null;
-  }
-
   const filterColumns = node.filter
     ? extractFilterColumns(node.filter, node.alias)
     : (() => {
         const hint = extractQueryIndexHintColumns(config.sql, node.alias);
         return [...hint.equalityCols, ...hint.rangeCols];
       })();
+
+  if (scannedRows < config.seqScanRowThreshold) {
+    return evaluateSmallTableUnindexedScan({
+      engineLabel: 'MySQL',
+      createIndexKeyword: 'CREATE INDEX',
+      node,
+      scannedRows,
+      filterColumns,
+      config,
+      filterText: node.filter
+        ? ` matching filter ${node.filter}`
+        : filterColumns.length > 0
+          ? ` matching WHERE (${filterColumns.join(', ')})`
+          : undefined,
+    });
+  }
 
   const suggestion = buildIndexSuggestion(
     node.relationName,

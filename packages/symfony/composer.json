@@ -1,0 +1,47 @@
+{
+  "name": "marc14444/symfony-query-autopsy",
+  "description": "Lightweight dev-only Symfony & Doctrine DBAL/ORM bridge capturing sanitized SQL traces into .query-autopsy/traces.jsonl for QueryAutopsy N+1 and EXPLAIN diagnostics.",
+  "type": "symfony-bundle",
+  "license": "MIT",
+  "keywords": [
+    "symfony",
+    "doctrine",
+    "dbal",
+    "orm",
+    "sql",
+    "explain",
+    "postgresql",
+    "mysql",
+    "sqlite",
+    "n-plus-one",
+    "performance",
+    "query-autopsy"
+  ],
+  "homepage": "https://github.com/marc14444/query-autopsy#readme",
+  "support": {
+    "issues": "https://github.com/marc14444/query-autopsy/issues",
+    "source": "https://github.com/marc14444/query-autopsy"
+  },
+  "require": {
+    "php": "^8.1",
+    "ext-json": "*",
+    "doctrine/dbal": "^3.6|^4.0",
+    "symfony/config": "^6.3|^7.0",
+    "symfony/console": "^6.3|^7.0",
+    "symfony/dependency-injection": "^6.3|^7.0",
+    "symfony/event-dispatcher": "^6.3|^7.0",
+    "symfony/http-kernel": "^6.3|^7.0"
+  },
+  "autoload": {
+    "psr-4": {
+      "QueryAutopsy\\Symfony\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "QueryAutopsy\\Symfony\\Tests\\": "tests/"
+    }
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

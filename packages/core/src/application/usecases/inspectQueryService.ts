@@ -166,6 +166,7 @@ export class InspectQueryService implements InspectQueryUseCase {
       seqScanRowThreshold: settings.seqScanRowThreshold,
       sql: reportSql,
       workloadProfile: settings.workloadProfile,
+      warnUnindexedSmallTables: settings.warnUnindexedSmallTables,
     });
 
     const report: InspectionReport = {

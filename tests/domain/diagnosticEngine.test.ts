@@ -507,4 +507,91 @@ describe('analyzeExecutionPlan', () => {
       true,
     );
   });
+
+  it('flags UNINDEXED_FILTERED_SCAN_SMALL_TABLE (info) on 20..threshold-1 filtered scans and avoids noise', () => {
+    const smallFilteredPlan = parsePostgreSqlPlan(
+      [
+        {
+          Plan: {
+            'Node Type': 'Seq Scan',
+            'Relation Name': 'compta_preinscription',
+            Alias: 'c',
+            'Startup Cost': 0,
+            'Total Cost': 11.33,
+            'Plan Rows': 150,
+            'Plan Width': 32,
+            Filter: "(c.etat = 'VALIDE'::text)",
+          },
+        },
+      ],
+      'estimate',
+    );
+
+    const findings = analyzeExecutionPlan(smallFilteredPlan, {
+      seqScanRowThreshold: 1000,
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.ruleId).toBe('UNINDEXED_FILTERED_SCAN_SMALL_TABLE');
+    expect(findings[0]?.severity).toBe('info');
+    expect(findings[0]?.indexSuggestion?.sql).toBe(
+      'CREATE INDEX CONCURRENTLY idx_compta_preinscription_etat ON compta_preinscription (etat);',
+    );
+
+    // Opt-out via warnUnindexedSmallTables: false
+    expect(
+      analyzeExecutionPlan(smallFilteredPlan, {
+        seqScanRowThreshold: 1000,
+        warnUnindexedSmallTables: false,
+      }),
+    ).toHaveLength(0);
+
+    // Suppressed in explicit analytics mode
+    expect(
+      analyzeExecutionPlan(smallFilteredPlan, {
+        seqScanRowThreshold: 1000,
+        workloadProfile: 'analytics',
+      }),
+    ).toHaveLength(0);
+
+    // Below 20 rows (tiny lookup table) does not noise-trigger
+    const tinyPlan = parsePostgreSqlPlan(
+      [
+        {
+          Plan: {
+            'Node Type': 'Seq Scan',
+            'Relation Name': 'civilites',
+            'Startup Cost': 0,
+            'Total Cost': 1.12,
+            'Plan Rows': 12,
+            'Plan Width': 16,
+            Filter: "(code = 'M'::text)",
+          },
+        },
+      ],
+      'estimate',
+    );
+    expect(
+      analyzeExecutionPlan(tinyPlan, { seqScanRowThreshold: 1000 }),
+    ).toHaveLength(0);
+
+    // Unfiltered small table scan does not trigger
+    const unfilteredSmallPlan = parsePostgreSqlPlan(
+      [
+        {
+          Plan: {
+            'Node Type': 'Seq Scan',
+            'Relation Name': 'facultes',
+            'Startup Cost': 0,
+            'Total Cost': 4.5,
+            'Plan Rows': 120,
+            'Plan Width': 16,
+          },
+        },
+      ],
+      'estimate',
+    );
+    expect(
+      analyzeExecutionPlan(unfilteredSmallPlan, { seqScanRowThreshold: 1000 }),
+    ).toHaveLength(0);
+  });
 });

@@ -23,6 +23,7 @@ export interface ParsedMcpCliConfig {
   readonly statementTimeoutMs: number;
   readonly seqScanRowThreshold: number;
   readonly workloadProfile: WorkloadProfile;
+  readonly warnUnindexedSmallTables: boolean;
   readonly redactLiterals: boolean;
   readonly verbose: boolean;
 }
@@ -72,6 +73,7 @@ export function parseMcpCliArgs(
       timeout: { type: 'string', default: '5000' },
       threshold: { type: 'string', default: '1000' },
       profile: { type: 'string' },
+      'no-small-table-scans': { type: 'boolean', default: false },
       'no-redact': { type: 'boolean', default: false },
       verbose: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -114,6 +116,7 @@ export function parseMcpCliArgs(
     statementTimeoutMs: Math.max(100, Number(values.timeout) || 5000),
     seqScanRowThreshold: Math.max(10, Number(values.threshold) || 1000),
     workloadProfile,
+    warnUnindexedSmallTables: values['no-small-table-scans'] !== true,
     redactLiterals: values['no-redact'] !== true,
     verbose: values.verbose === true,
   };
@@ -134,6 +137,7 @@ function getHelpText(): string {
     '  --timeout <ms>                  Max statement_timeout in ms (default: 5000, max: 30000)',
     '  --threshold <rows>              Seq Scan row threshold (default: 1000)',
     '  --profile <auto|oltp|analytics> Diagnostic workload profile (default: auto)',
+    '  --no-small-table-scans          Disable info hints on unindexed filtered scans below --threshold',
     '  --no-redact                     Disable PII literal redaction (enabled by default)',
     '  --verbose                       Log operational events to stderr',
     '  -h, --help                      Show help',
@@ -160,7 +164,7 @@ export async function main(
   }
 
   if (parsed.version) {
-    process.stderr.write('1.8.3\n');
+    process.stderr.write('1.8.4\n');
     return 0;
   }
 
@@ -204,6 +208,7 @@ export async function main(
     statementTimeoutMs: parsed.statementTimeoutMs,
     seqScanRowThreshold: parsed.seqScanRowThreshold,
     workloadProfile: parsed.workloadProfile,
+    warnUnindexedSmallTables: parsed.warnUnindexedSmallTables,
     redactLiterals: parsed.redactLiterals,
     logger,
     queryExecutor,

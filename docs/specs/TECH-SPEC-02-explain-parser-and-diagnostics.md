@@ -95,6 +95,10 @@ All findings are sorted by severity: `critical` -> `warning` -> `info`.
 - **Condition**: `Nested Loop` (`Inner` or unspecified `Join Type`) with two children, no `Filter`, no `Index Cond` / `Recheck Cond` / `Filter` on the inner child, `outerRows >= 50`, `innerPerLoopRows >= 50`, and output rows `>= max(seqScanRowThreshold * 5, 5000)` matching `>= 80%` of `outerRows * innerPerLoopRows`. Suppresses duplicate `NESTED_LOOP_HIGH_LOOPS` on the same node.
 - **Severity**: `critical` if output rows `>= 100,000`, else `warning`.
 
+### Rule 14: `UNINDEXED_FILTERED_SCAN_SMALL_TABLE`
+- **Condition**: PostgreSQL `Seq Scan` or MySQL `Table Scan (ALL)` with `relationName` present, `20 <= scannedRows < seqScanRowThreshold`, `warnUnindexedSmallTables !== false`, `workloadProfile !== 'analytics'`, AND explicit filterable predicate columns (`node.filter` or SQL `WHERE`/`JOIN` equality/range columns matching table alias) producing an actionable `CREATE INDEX` suggestion. (SQLite already reports `SQLITE_FULL_TABLE_SCAN` regardless of row count because `EXPLAIN QUERY PLAN` omits table row estimates.)
+- **Severity**: `info` (surfacing in VS Code Problems + inline QuickFix without breaking `--fail-on warning` CI gates on small test fixtures; escalates to `SEQ_SCAN_LARGE_TABLE` / `MYSQL_FULL_TABLE_SCAN` once rows reach `seqScanRowThreshold`).
+
 ### Workload Profile (`workloadProfile`)
 - `'auto'` (default) & `'oltp'`: Preserves full `SEQ_SCAN_LARGE_TABLE` checks on all tables meeting `seqScanRowThreshold`.
 - `'analytics'`: Suppresses `SEQ_SCAN_LARGE_TABLE` on unfiltered `Seq Scan` nodes feeding `Aggregate` / `HashAggregate` / `GroupAggregate` / `WindowAgg` full-fact rollups, while lowering the `SELECT_STAR_WIDE_SCAN` width threshold to `96` bytes/row.

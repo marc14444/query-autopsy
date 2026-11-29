@@ -2,6 +2,19 @@
 
 All notable changes to **QueryAutopsy** will be documented in this file.
 
+## [1.8.4] - 2026-11-29
+
+### Added (`marc14444/symfony-query-autopsy`, Small-Table Index Hints & IDE Setup Wizard)
+- **Official Symfony & Doctrine ORM Bundle (`packages/symfony/` -> `marc14444/symfony-query-autopsy`)**:
+  - Added native `QueryAutopsyBundle` (`PHP ^8.1`, `doctrine/dbal: ^3.6|^4.0`, `symfony/*: ^6.3|^7.0`) automatically tagging `QueryAutopsyMiddleware` (`doctrine.middleware`), `TraceRequestSubscriber` (`kernel.event_subscriber`), and `QueryAutopsyCommand` (`console.command`).
+  - Records DQL, `QueryBuilder`, `NativeQuery`, and raw DBAL queries across both **Doctrine DBAL 3 & DBAL 4** with strict `EnvironmentGuard` production locks (`prod`/`production` disabled by default), `X-Request-Id` / `kernel.terminate` / `console.terminate` request scoping, PII string literal redaction (`'[REDACTED]'`), `bindings: []`, `.query-autopsy/.gitignore` creation, anti-symlink validation, `5 MiB` file rotation, and `php bin/console query:autopsy` (`trace`/`ci`/`check`).
+  - Added standalone DBAL 3 & DBAL 4 PHP test suites (`packages/symfony/tests/run.php`, `packages/symfony/tests/dbal4_contract.php`), `php-symfony-bridge` CI job in `.github/workflows/ci.yml`, and Vitest contract coverage (`tests/integrations/symfonyBridge.test.mts`).
+- **Small-Table Unindexed Filtered Scan Rule (`UNINDEXED_FILTERED_SCAN_SMALL_TABLE`)**:
+  - Catches PostgreSQL `Seq Scan` and MySQL `Table Scan (ALL)` with explicit `WHERE`/`JOIN` filters on dev-sized tables (`20` to `seqScanRowThreshold - 1` rows) using `severity: 'info'` + actionable `CREATE INDEX` QuickFixes — exposing missing indexes hidden by small local fixtures without breaking `--fail-on warning` CI gates or cluttering tiny lookup tables (`< 20` rows) or explicit `analytics` workloads.
+  - Configurable via `queryAutopsy.diagnostics.warnUnindexedSmallTables` (default: `true`) in VS Code and `--no-small-table-scans` in `@query-autopsy/cli` and `@query-autopsy/mcp`.
+- **1-Click IDE Setup Command (`QueryAutopsy: Setup Runtime Trace Bridge (N+1)`)**:
+  - Auto-detects Symfony, Laravel, Node.js, or Python workspaces from manifests (`composer.json`, `package.json`, `pyproject.toml`, `requirements.txt`), copies the exact dev install command to clipboard, opens an integration snippet editor, and optionally pre-fills the command in VS Code's integrated terminal.
+
 ## [1.8.3] - 2026-11-23
 
 ### Added (DuckDB & Local Parquet / CSV Execution Plan Inspector)

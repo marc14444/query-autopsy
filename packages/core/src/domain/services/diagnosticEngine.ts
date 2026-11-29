@@ -11,6 +11,20 @@ export interface DiagnosticConfig {
   readonly seqScanRowThreshold: number;
   readonly sql?: string | undefined;
   readonly workloadProfile?: WorkloadProfile | undefined;
+  readonly warnUnindexedSmallTables?: boolean | undefined;
+}
+
+export interface SmallTableUnindexedScanInput {
+  readonly engineLabel: string;
+  readonly createIndexKeyword:
+    | 'CREATE INDEX CONCURRENTLY'
+    | 'CREATE INDEX'
+    | 'CREATE INDEX IF NOT EXISTS';
+  readonly node: PlanNode;
+  readonly scannedRows: number;
+  readonly filterColumns: readonly string[];
+  readonly config: DiagnosticConfig;
+  readonly filterText?: string | undefined;
 }
 
 export type DiagnosticRule = (
@@ -391,6 +405,50 @@ export function hasTopLevelSelectStar(sql: string | undefined): boolean {
   return false;
 }
 
+const MIN_SMALL_TABLE_SCAN_ROWS = 20;
+
+/**
+ * Emits an informational proactive-index hint for dev-sized tables (20..threshold-1 rows)
+ * when an explicit WHERE/JOIN filter triggers an unindexed full table scan.
+ */
+export function evaluateSmallTableUnindexedScan(
+  input: SmallTableUnindexedScanInput,
+): DiagnosticFinding | null {
+  const { node, scannedRows, filterColumns, config, createIndexKeyword } = input;
+  if (
+    config.warnUnindexedSmallTables === false ||
+    config.workloadProfile === 'analytics' ||
+    !node.relationName ||
+    scannedRows < MIN_SMALL_TABLE_SCAN_ROWS ||
+    scannedRows >= config.seqScanRowThreshold ||
+    filterColumns.length === 0
+  ) {
+    return null;
+  }
+
+  const indexSuggestion = buildIndexSuggestion(
+    node.relationName,
+    filterColumns,
+    createIndexKeyword,
+  );
+  if (!indexSuggestion) {
+    return null;
+  }
+
+  const filterClause = input.filterText ? input.filterText : '';
+  return {
+    ruleId: 'UNINDEXED_FILTERED_SCAN_SMALL_TABLE',
+    severity: 'info',
+    nodeId: node.id,
+    nodeType: node.nodeType,
+    relationName: node.relationName,
+    title: `Unindexed Filtered Scan on small table "${node.relationName}" (${scannedRows.toLocaleString('en-US')} rows)`,
+    detail: `${input.engineLabel} ran ${node.nodeType} on "${node.relationName}" (${scannedRows.toLocaleString('en-US')} rows, below seqScanRowThreshold=${config.seqScanRowThreshold.toLocaleString('en-US')})${filterClause}. Small dev datasets mask missing indexes that degrade in production.`,
+    recommendation: `Add a proactive index on (${indexSuggestion.columns.join(', ')}) before table growth causes production slowdowns: ${indexSuggestion.sql}`,
+    indexSuggestion,
+  };
+}
+
 const seqScanRule: DiagnosticRule = (node, plan, config) => {
   if (node.nodeType !== 'Seq Scan' || !node.relationName) {
     return null;
@@ -412,14 +470,23 @@ const seqScanRule: DiagnosticRule = (node, plan, config) => {
       ? Math.round((node.actualRows + (node.rowsRemovedByFilter ?? 0)) * loops)
       : Math.round(node.planRows);
 
+  const filterColumns = extractFilterColumns(node.filter, node.alias);
+
   if (scannedRows < config.seqScanRowThreshold) {
-    return null;
+    return evaluateSmallTableUnindexedScan({
+      engineLabel: 'Postgres',
+      createIndexKeyword: 'CREATE INDEX CONCURRENTLY',
+      node,
+      scannedRows,
+      filterColumns,
+      config,
+      filterText: node.filter ? ` using filter ${node.filter}` : undefined,
+    });
   }
 
   const severity: DiagnosticSeverity =
     scannedRows >= config.seqScanRowThreshold * 50 ? 'critical' : 'warning';
 
-  const filterColumns = extractFilterColumns(node.filter, node.alias);
   const indexSuggestion = buildIndexSuggestion(node.relationName, filterColumns);
 
   const removedPart =

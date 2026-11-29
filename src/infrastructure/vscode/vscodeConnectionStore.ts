@@ -229,6 +229,10 @@ export class VsCodeConnectionStore
         'diagnostics.workloadProfile',
         'auto',
       ),
+      warnUnindexedSmallTables: config.get<boolean>(
+        'diagnostics.warnUnindexedSmallTables',
+        true,
+      ),
     };
   }
 

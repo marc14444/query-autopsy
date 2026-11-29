@@ -30,7 +30,7 @@ A query over 20 local seed rows finishes in **1 ms** even with no index — then
 **QueryAutopsy** solves both using one shared engine across **4 touchpoints**:
 
 ```text
-  Your App in Dev / Test (Prisma, Drizzle, TypeORM, Django, SQLAlchemy, Laravel)
+  Your App in Dev / Test (Prisma, Drizzle, TypeORM, Django, SQLAlchemy, Symfony, Laravel)
         │  (dev-only trace bridges — automatically disabled in production)
         ▼
   .query-autopsy/traces.jsonl  ◀────────────────────────────────┐
@@ -117,9 +117,15 @@ with writer.request_scope("req-checkout"):
     ...
 ```
 
+#### PHP / Symfony & Doctrine ([`marc14444/symfony-query-autopsy`](./packages/symfony/))
+
+Install as a `--dev` Composer bundle (`APP_ENV=dev` / `test`, `prod` locked by default) hooking Doctrine DBAL 3 & 4 via `doctrine.middleware`, or run `@query-autopsy/cli` directly via `php bin/console query:autopsy trace`.
+
 #### PHP / Laravel ([`marc14444/laravel-query-autopsy`](./packages/laravel/))
 
 Install as a `--dev` Composer package (`APP_ENV=local` / `testing` auto-discovery via `QueryAutopsyServiceProvider`), or run the CLI through Artisan via `php artisan query:autopsy`.
+
+> 💡 **1-Click Setup in VS Code**: Click the plug icon (**`Setup Runtime Trace Bridge (N+1)`**) in the `QueryAutopsy: Runtime Traces (N+1)` panel header to auto-detect your stack and copy the install snippet.
 
 **What happens in your editor?**
 Open **Explorer → `QueryAutopsy: Runtime Traces (N+1)`**:
@@ -191,8 +197,8 @@ npx @query-autopsy/cli trace --file .query-autopsy/traces.jsonl --fail-on warnin
 
 ## Diagnostics & Understanding Your Autopsy Report
 
-- **PostgreSQL (`EXPLAIN` rules)**: `SEQ_SCAN_LARGE_TABLE`, **ESR Composite Index** (`WHERE` Equality → `ORDER BY` Sort → Range, including `Bitmap Heap Scan`), non-SARGable predicates (`lower(col)`, casts), correlated `SubPlan`s, lossy bitmap heap blocks, external disk spills, buffer misses, row misestimates, high-loop `Nested Loop`s, plus **OLAP / Data rules** (`SELECT_STAR_WIDE_SCAN`, `MISSING_PARTITION_PRUNING`, `HASH_AGG_OR_JOIN_DISK_SPILL`, `CARTESIAN_OR_UNBOUNDED_JOIN`, configurable via `workloadProfile: oltp | analytics`).
-- **MySQL & SQLite**: Full Table Scan (`ALL` / `SCAN`), `Using filesort`, `Using temporary`, `USE TEMP B-TREE`, transient automatic indexes, and row misestimates — paired with copyable `CREATE INDEX` SQL.
+- **PostgreSQL (`EXPLAIN` rules)**: `SEQ_SCAN_LARGE_TABLE`, `UNINDEXED_FILTERED_SCAN_SMALL_TABLE` (`info` hint + `CREATE INDEX` QuickFix on 20–`seqScanRowThreshold` dev tables), **ESR Composite Index** (`WHERE` Equality → `ORDER BY` Sort → Range, including `Bitmap Heap Scan`), non-SARGable predicates (`lower(col)`, casts), correlated `SubPlan`s, lossy bitmap heap blocks, external disk spills, buffer misses, row misestimates, high-loop `Nested Loop`s, plus **OLAP / Data rules** (`SELECT_STAR_WIDE_SCAN`, `MISSING_PARTITION_PRUNING`, `HASH_AGG_OR_JOIN_DISK_SPILL`, `CARTESIAN_OR_UNBOUNDED_JOIN`, configurable via `workloadProfile: oltp | analytics`).
+- **MySQL & SQLite**: Full Table Scan (`ALL` / `SCAN`), `UNINDEXED_FILTERED_SCAN_SMALL_TABLE` (MySQL filtered dev-table index hints), `Using filesort`, `Using temporary`, `USE TEMP B-TREE`, transient automatic indexes, and row misestimates — paired with copyable `CREATE INDEX` SQL.
 - **DuckDB & Parquet**: `PARQUET_PROJECTION_MISS` (`SELECT *` / wide column scans), `PARQUET_PREDICATE_PUSHDOWN_MISS`, `DUCKDB_OUT_OF_CORE_SPILL`, and `CARTESIAN_OR_UNBOUNDED_JOIN`.
 - **Runtime Traces**: `N_PLUS_ONE_BURST` (per-`requestId` normalized SQL burst) and `SLOW_TRACE_QUERY`.
 
@@ -230,10 +236,12 @@ If you want to hack on QueryAutopsy itself or run the local Docker playground:
 ```bash
 npm run check-types   # Build workspace packages + strict tsc checks (host + webview)
 npm run lint          # ESLint across extension, packages, scripts, and tests
-npm run test          # Vitest suite (138 tests across 32 files, offline)
+npm run test          # Vitest suite (146 tests across 34 files, offline)
 npm run test:e2e      # Live E2E suite against Docker PostgreSQL 16 & MySQL 8.4
 npm run build         # Bundle extension, webview, and sql-wasm.wasm with esbuild
 npm run package:vsix  # Build universal VSIX installer
+php packages/symfony/tests/run.php && php packages/symfony/tests/dbal4_contract.php  # Symfony DBAL 3 & 4 bridge tests
+php packages/laravel/tests/run.php  # Laravel bridge unit tests
 python3 -m unittest discover -s packages/python/tests -v  # Python bridge unit tests (7 tests)
 ```
 

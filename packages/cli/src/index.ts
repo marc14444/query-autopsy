@@ -128,7 +128,7 @@ function buildSarifEnvelope(
         tool: {
           driver: {
             name: 'QueryAutopsy',
-            version: '1.8.3',
+            version: '1.8.4',
             informationUri: 'https://github.com/marc14444/query-autopsy',
             rules: Array.from(rulesMap.values()),
           },
@@ -313,6 +313,7 @@ function getHelpText(): string {
     '  --timeout <ms>            statement_timeout ms (default: 5000)',
     '  --threshold <rows>        Seq Scan row warning threshold (default: 1000)',
     '  --profile <auto|oltp|analytics> Diagnostic workload profile (default: auto)',
+    '  --no-small-table-scans    Disable info hints on unindexed filtered scans below --threshold',
     '  --threshold-n1 <count>    N+1 identical-query burst threshold per requestId (default: 3)',
     '  --slow-ms <ms>            Slow trace query warning threshold in ms (default: 200)',
     '  --explain-top <N>         Run EXPLAIN on top N offending trace queries (requires --uri)',
@@ -353,7 +354,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     return 0;
   }
   if (first === '-v' || first === '--version') {
-    io.stdout('1.8.3\n');
+    io.stdout('1.8.4\n');
     return 0;
   }
 
@@ -384,6 +385,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       params: { type: 'string' },
       timeout: { type: 'string', default: '5000' },
       threshold: { type: 'string', default: '1000' },
+      'no-small-table-scans': { type: 'boolean', default: false },
       'threshold-n1': { type: 'string', default: '3' },
       'slow-ms': { type: 'string', default: '200' },
       'explain-top': { type: 'string', default: '0' },
@@ -482,6 +484,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       showRawJson: false,
       redactLiteralsInReports: redact,
       workloadProfile,
+      warnUnindexedSmallTables: values['no-small-table-scans'] !== true,
     };
 
     if (resolvedCommand === 'trace') {
