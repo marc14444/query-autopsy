@@ -2,7 +2,7 @@
   "name": "query-autopsy",
   "displayName": "QueryAutopsy",
   "description": "X-Ray your PostgreSQL, MySQL, and SQLite queries inside VS Code. Inspect EXPLAIN execution plans, catch Full Table Scans, buffer bottlenecks, and row misestimates.",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "workspaces": [
     "packages/*"
   ],
@@ -99,6 +99,16 @@
         "category": "QueryAutopsy"
       },
       {
+        "command": "queryAutopsy.inspectCodeLensQuickPick",
+        "title": "Inspect CodeLens SQL Block (Choose Mode)",
+        "category": "QueryAutopsy"
+      },
+      {
+        "command": "queryAutopsy.toggleCodeLensMode",
+        "title": "Toggle CodeLens Display Mode (Inline / Compact)",
+        "category": "QueryAutopsy"
+      },
+      {
         "command": "queryAutopsy.copySuggestedIndex",
         "title": "Copy Suggested Index SQL",
         "category": "QueryAutopsy"
@@ -121,9 +131,22 @@
         "icon": "$(arrow-swap)"
       },
       {
+        "command": "queryAutopsy.filterSlowQueries",
+        "title": "Filter Slow Queries (Search / Signal)",
+        "category": "QueryAutopsy",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "queryAutopsy.clearSlowQueryFilter",
+        "title": "Clear Slow Query Filter",
+        "category": "QueryAutopsy",
+        "icon": "$(clear-all)"
+      },
+      {
         "command": "queryAutopsy.inspectSlowQuery",
         "title": "Inspect Slow Query (ANALYZE)",
-        "category": "QueryAutopsy"
+        "category": "QueryAutopsy",
+        "icon": "$(play)"
       },
       {
         "command": "queryAutopsy.estimateSlowQuery",
@@ -174,22 +197,95 @@
         "icon": "$(shield)"
       }
     ],
-    "views": {
-      "explorer": [
+    "viewsContainers": {
+      "activitybar": [
         {
-          "id": "queryAutopsy.slowQueries",
-          "name": "QueryAutopsy: Slow Queries"
-        },
-        {
-          "id": "queryAutopsy.traces",
-          "name": "QueryAutopsy: Runtime Traces (N+1)"
+          "id": "queryAutopsy",
+          "title": "QueryAutopsy",
+          "icon": "resources/activity-icon.svg"
         }
       ]
     },
+    "views": {
+      "queryAutopsy": [
+        {
+          "id": "queryAutopsy.traces",
+          "name": "Runtime Traces (N+1)"
+        },
+        {
+          "id": "queryAutopsy.slowQueries",
+          "name": "Slow Queries (Server)"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "queryAutopsy.traces",
+        "contents": "No `.query-autopsy/traces.jsonl` runtime traces found yet.\n\nCapture hidden **N+1 bursts** & slow ORM queries in **dev / test** (Symfony / Doctrine, Laravel, Prisma / Drizzle / TypeORM, Django / SQLAlchemy) with zero production overhead.\n[Setup Runtime Trace Bridge (N+1)](command:queryAutopsy.setupTraceBridge)\n[Open Trace JSONL File...](command:queryAutopsy.openTraceFile)\n[Auto-Detect Local Databases](command:queryAutopsy.discoverConnections)"
+      },
+      {
+        "view": "queryAutopsy.slowQueries",
+        "contents": "Query `pg_stat_statements` or MySQL `performance_schema` on demand (zero silent background queries).\n[Load Slow Queries](command:queryAutopsy.refreshSlowQueries)\n[Auto-Detect Local Databases](command:queryAutopsy.discoverConnections)\n[Configure Safe AI MCP Server](command:queryAutopsy.configureMcp)"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "queryAutopsy.getStarted",
+        "title": "Get Started with QueryAutopsy",
+        "description": "Inspect SQL execution plans safely, catch hidden N+1 bursts, and wire your AI coding assistant through a read-only MCP firewall.",
+        "steps": [
+          {
+            "id": "connect-db",
+            "title": "1. Auto-Detect or Connect Your Database",
+            "description": "Scan local .env, Docker Compose, or SQLite/DuckDB files — credentials stay encrypted in VS Code SecretStorage and Read-Only Locks block accidental DDL.\n[Auto-Detect Local Databases](command:queryAutopsy.discoverConnections)\n[Switch / Configure Database Profile](command:queryAutopsy.configureConnection)",
+            "completionEvents": [
+              "onCommand:queryAutopsy.discoverConnections",
+              "onCommand:queryAutopsy.configureConnection"
+            ],
+            "media": {
+              "image": "resources/icon.png",
+              "altText": "QueryAutopsy SQL connection setup"
+            }
+          },
+          {
+            "id": "setup-traces",
+            "title": "2. Catch N+1 ORM Bursts (.query-autopsy/traces.jsonl)",
+            "description": "Pick your framework (Symfony/Doctrine, Laravel, Node.js/TypeScript, Python) to copy the dev-only trace bridge setup snippet and jump from bursts straight to source lines.\n[Setup Runtime Trace Bridge (N+1)](command:queryAutopsy.setupTraceBridge)",
+            "completionEvents": [
+              "onCommand:queryAutopsy.setupTraceBridge"
+            ],
+            "media": {
+              "image": "resources/icon.png",
+              "altText": "QueryAutopsy runtime N+1 trace bridge"
+            }
+          },
+          {
+            "id": "configure-mcp",
+            "title": "3. Connect Your AI Assistant Safely (MCP Firewall)",
+            "description": "Configure strictly read-only plan diagnostics for Copilot, Antigravity, Cursor, Claude Code, or Windsurf — zero raw SQL access and zero plaintext secrets on disk.\n[Configure Safe AI MCP Server](command:queryAutopsy.configureMcp)",
+            "completionEvents": [
+              "onCommand:queryAutopsy.configureMcp"
+            ],
+            "media": {
+              "image": "resources/icon.png",
+              "altText": "QueryAutopsy Zero-Trust MCP Firewall"
+            }
+          }
+        ]
+      }
+    ],
     "menus": {
       "commandPalette": [
         {
           "command": "queryAutopsy.inspectCodeLens",
+          "when": "false"
+        },
+        {
+          "command": "queryAutopsy.inspectCodeLensQuickPick",
+          "when": "false"
+        },
+        {
+          "command": "queryAutopsy.clearSlowQueryFilter",
           "when": "false"
         },
         {
@@ -228,9 +324,14 @@
           "group": "navigation@1"
         },
         {
-          "command": "queryAutopsy.toggleSlowQuerySort",
+          "command": "queryAutopsy.filterSlowQueries",
           "when": "view == queryAutopsy.slowQueries",
           "group": "navigation@2"
+        },
+        {
+          "command": "queryAutopsy.toggleSlowQuerySort",
+          "when": "view == queryAutopsy.slowQueries",
+          "group": "navigation@3"
         },
         {
           "command": "queryAutopsy.refreshTraces",
@@ -258,6 +359,11 @@
           "command": "queryAutopsy.estimateSlowQuery",
           "when": "view == queryAutopsy.slowQueries && viewItem == slowQueryEntry",
           "group": "inline@1"
+        },
+        {
+          "command": "queryAutopsy.inspectSlowQuery",
+          "when": "view == queryAutopsy.slowQueries && viewItem == slowQueryEntry",
+          "group": "queryAutopsy@1"
         },
         {
           "command": "queryAutopsy.openTraceSource",
@@ -333,7 +439,20 @@
         "queryAutopsy.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show inline CodeLens actions ('Inspect Plan' / 'Estimate Plan') above SQL queries in .sql and TypeScript/JavaScript files."
+          "description": "Show inline CodeLens actions ('Inspect Plan' / 'Estimate Plan') above SQL queries in .sql and TypeScript/JavaScript/PHP files."
+        },
+        "queryAutopsy.codeLens.mode": {
+          "type": "string",
+          "enum": ["inline", "compact"],
+          "default": "inline",
+          "description": "CodeLens display density: 'inline' renders both Inspect (ANALYZE) and Estimate actions; 'compact' shows a single quick-action lens."
+        },
+        "queryAutopsy.slowQueries.limit": {
+          "type": "integer",
+          "default": 25,
+          "minimum": 5,
+          "maximum": 100,
+          "description": "Maximum number of slow queries fetched on demand in QueryAutopsy: Slow Queries."
         },
         "queryAutopsy.privacy.redactLiteralsInReports": {
           "type": "boolean",

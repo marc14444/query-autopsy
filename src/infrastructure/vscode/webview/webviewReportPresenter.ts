@@ -32,6 +32,17 @@ export type SimulateIndexHandler = (
   baselineCost: number,
 ) => Promise<SimulateIndexResult>;
 
+export type ApplyIndexHandler = (
+  querySql: string,
+  indexSql: string,
+  mode: ExplainMode,
+) => Promise<void>;
+
+export interface ApplyIndexCapability {
+  readonly allowed: boolean;
+  readonly reason?: string | undefined;
+}
+
 const MAX_HISTORY_PER_QUERY = 5;
 
 function parseWebviewMessage(
@@ -109,6 +120,28 @@ function parseWebviewMessage(
       };
     }
   }
+  if (
+    msg['type'] === 'APPLY_INDEX' &&
+    typeof msg['payload'] === 'object' &&
+    msg['payload'] !== null
+  ) {
+    const payload = msg['payload'] as Record<string, unknown>;
+    const mode = payload['mode'];
+    if (
+      typeof payload['querySql'] === 'string' &&
+      typeof payload['indexSql'] === 'string' &&
+      (mode === 'analyze' || mode === 'estimate')
+    ) {
+      return {
+        type: 'APPLY_INDEX',
+        payload: {
+          querySql: payload['querySql'],
+          indexSql: payload['indexSql'],
+          mode,
+        },
+      };
+    }
+  }
   return undefined;
 }
 
@@ -125,6 +158,8 @@ export class WebviewReportPresenter implements ReportPresenterPort {
     private readonly logger: LoggerPort,
     private readonly onRerunQuery?: RerunQueryHandler,
     private readonly onSimulateIndex?: SimulateIndexHandler,
+    private readonly onApplyIndex?: ApplyIndexHandler,
+    private readonly canApplyIndex?: () => ApplyIndexCapability,
   ) {}
 
   async present(report: InspectionReport): Promise<void> {
@@ -183,12 +218,32 @@ export class WebviewReportPresenter implements ReportPresenterPort {
 
     this.latestComparison = comparison;
 
+    let canApply = this.onApplyIndex !== undefined;
+    let applyDisabledReason: string | undefined;
+    if (!canApply) {
+      applyDisabledReason = 'Index creation handler is not available.';
+    } else if (report.readOnlyLocked) {
+      canApply = false;
+      applyDisabledReason =
+        'Active profile is Read-Only locked. Index creation is disabled.';
+    } else if (report.engine === 'duckdb') {
+      canApply = false;
+      applyDisabledReason =
+        'B-Tree CREATE INDEX is not applicable to DuckDB columnar scans.';
+    } else if (this.canApplyIndex) {
+      const cap = this.canApplyIndex();
+      canApply = cap.allowed;
+      applyDisabledReason = cap.reason;
+    }
+
     return {
       report,
       nodeExplanations: buildNodeExplanationMap(report.plan),
       comparison,
       baselineOptions,
       selectedBaselineIndex: validBaselineIdx,
+      canApplyIndex: canApply,
+      applyIndexDisabledReason: applyDisabledReason,
     };
   }
 
@@ -331,6 +386,23 @@ export class WebviewReportPresenter implements ReportPresenterPort {
         }
         break;
       }
+      case 'APPLY_INDEX': {
+        if (!this.onApplyIndex || !this.latestReport) {
+          return;
+        }
+        try {
+          await this.onApplyIndex(
+            message.payload.querySql,
+            message.payload.indexSql,
+            message.payload.mode,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.logger.error('Webview Apply Index failed', { message: msg });
+          void vscode.window.showErrorMessage(`QueryAutopsy: ${msg}`);
+        }
+        break;
+      }
     }
   }
 
@@ -345,6 +417,12 @@ export class WebviewReportPresenter implements ReportPresenterPort {
       payload: this.buildRenderPayload(this.latestReport),
     };
     await panel.webview.postMessage(msg);
+  }
+
+  async refreshRender(): Promise<void> {
+    if (this.panel && this.isWebviewReady && this.latestReport) {
+      await this.postCurrentRenderPayload(this.panel);
+    }
   }
 
   dispose(): void {

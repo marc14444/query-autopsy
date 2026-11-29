@@ -5,6 +5,11 @@ import {
 import * as vscode from 'vscode';
 
 export const INSPECT_CODELENS_COMMAND = 'queryAutopsy.inspectCodeLens';
+export const INSPECT_CODELENS_QUICKPICK_COMMAND =
+  'queryAutopsy.inspectCodeLensQuickPick';
+export const TOGGLE_CODELENS_MODE_COMMAND = 'queryAutopsy.toggleCodeLensMode';
+
+export type CodeLensDisplayMode = 'inline' | 'compact';
 
 export interface CodeLensInspectArgs {
   readonly sql: string;
@@ -26,19 +31,23 @@ export class SqlCodeLensProvider
 
   constructor() {
     this.configSub = vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration('queryAutopsy.codeLens.enabled')) {
+      if (event.affectsConfiguration('queryAutopsy.codeLens')) {
         this.changeEmitter.fire();
       }
     });
   }
 
   provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
-    const enabled = vscode.workspace
-      .getConfiguration('queryAutopsy')
-      .get<boolean>('codeLens.enabled', true);
+    const config = vscode.workspace.getConfiguration('queryAutopsy');
+    const enabled = config.get<boolean>('codeLens.enabled', true);
     if (!enabled) {
       return [];
     }
+
+    const displayMode = config.get<CodeLensDisplayMode>(
+      'codeLens.mode',
+      'inline',
+    );
 
     const blocks = extractSqlBlocks(
       document.getText(),
@@ -65,6 +74,20 @@ export class SqlCodeLensProvider
         endLine: block.endLine,
         endColumn: block.endColumn,
       };
+
+      if (displayMode === 'compact') {
+        lenses.push(
+          new vscode.CodeLens(anchorRange, {
+            title: '$(pulse) QueryAutopsy: Inspect',
+            tooltip: 'Choose Estimate Plan, Inspect Plan (ANALYZE), or Copy SQL',
+            command: INSPECT_CODELENS_QUICKPICK_COMMAND,
+            arguments: [
+              { ...baseArgs, mode: 'estimate' } satisfies CodeLensInspectArgs,
+            ],
+          }),
+        );
+        continue;
+      }
 
       lenses.push(
         new vscode.CodeLens(anchorRange, {

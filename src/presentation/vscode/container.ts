@@ -31,13 +31,17 @@ import {
   resolveSafeWorkspaceSourceTarget,
 } from '../../infrastructure/vscode/workspaceTraceDiscovery.js';
 import {
+  type ApplyIndexHandler,
   type RerunQueryHandler,
   WebviewReportPresenter,
 } from '../../infrastructure/vscode/webview/webviewReportPresenter.js';
 import {
+  type CodeLensDisplayMode,
   type CodeLensInspectArgs,
   INSPECT_CODELENS_COMMAND,
+  INSPECT_CODELENS_QUICKPICK_COMMAND,
   SqlCodeLensProvider,
+  TOGGLE_CODELENS_MODE_COMMAND,
 } from './codelens/sqlCodeLensProvider.js';
 import {
   runAutoDetectConnectionCommand,
@@ -54,6 +58,7 @@ import {
 } from './commands/setupTraceBridgeCommand.js';
 import {
   executeInspectionWithUi,
+  getCachedParametersForSql,
   type InspectionTarget,
   promptForParameters,
   runInspectCodeLensCommand,
@@ -67,7 +72,9 @@ import {
 } from './diagnostics/editorDiagnosticsManager.js';
 import { ConnectionStatusBar } from './statusbar/connectionStatusBar.js';
 import {
+  CLEAR_SLOW_QUERY_FILTER_COMMAND,
   ESTIMATE_SLOW_QUERY_COMMAND,
+  FILTER_SLOW_QUERIES_COMMAND,
   INSPECT_SLOW_QUERY_COMMAND,
   REFRESH_SLOW_QUERIES_COMMAND,
   SlowQueriesTreeProvider,
@@ -156,6 +163,7 @@ export function createExtensionContainer(
     const active = await connectionConfig.getActiveProfile();
     activeProfileReadOnly = active?.readOnlyLocked ?? false;
     await statusBar.refresh();
+    await webviewPresenter.refreshRender();
   };
 
   void syncProfileUiState();
@@ -178,10 +186,23 @@ export function createExtensionContainer(
   };
 
   let lastInspectionTarget: InspectionTarget | undefined;
+  let lastPresentedReportSql: string | undefined;
+  let lastExecutedRawSql: string | undefined;
+
+  const resolveOriginalSql = (candidateSql: string): string =>
+    candidateSql === lastPresentedReportSql && lastExecutedRawSql !== undefined
+      ? lastExecutedRawSql
+      : candidateSql;
+
   const handleReportProduced = (
     report: InspectionReport,
     target?: InspectionTarget,
+    executedRawSql?: string,
   ): void => {
+    lastPresentedReportSql = report.sql;
+    if (executedRawSql !== undefined) {
+      lastExecutedRawSql = executedRawSql;
+    }
     if (target) {
       lastInspectionTarget = target;
       diagnosticsManager.applyReport(target.uri, target.range, report);
@@ -189,6 +210,7 @@ export function createExtensionContainer(
   };
 
   const rerunHandlerRef: { current?: RerunQueryHandler | undefined } = {};
+  const applyIndexHandlerRef: { current?: ApplyIndexHandler | undefined } = {};
 
   const applyIndexUseCase = new ApplyIndexService({
     connectionConfig,
@@ -202,6 +224,75 @@ export function createExtensionContainer(
     logger,
   });
 
+  const confirmAndApplyIndex = async (args: {
+    readonly indexSql: string;
+    readonly querySql: string;
+    readonly mode: ExplainMode;
+    readonly target?: InspectionTarget | undefined;
+  }): Promise<void> => {
+    if (!(await ensureWorkspaceTrusted('Create Suggested Index', logger))) {
+      return;
+    }
+    if (!args.indexSql.trim()) {
+      return;
+    }
+    if (activeProfileReadOnly) {
+      void vscode.window.showWarningMessage(
+        'QueryAutopsy: Active profile is Read-Only locked. Disable Read-Only lock before creating indexes.',
+      );
+      return;
+    }
+
+    const confirm = await vscode.window.showWarningMessage(
+      `Execute this index creation on your configured database?\n\n${args.indexSql}`,
+      { modal: true },
+      'Create Index & Re-analyze',
+    );
+    if (confirm !== 'Create Index & Re-analyze') {
+      return;
+    }
+
+    try {
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: 'QueryAutopsy: Creating suggested index...',
+          cancellable: false,
+        },
+        async () => applyIndexUseCase.execute(args.indexSql),
+      );
+
+      void vscode.window.showInformationMessage(
+        `QueryAutopsy: Created index (${args.indexSql})`,
+      );
+
+      await executeInspectionWithUi(
+        inspectQueryUseCase,
+        resolveOriginalSql(args.querySql),
+        args.mode,
+        configureHandler,
+        logger,
+        args.target ?? lastInspectionTarget,
+        handleReportProduced,
+        undefined,
+        { reuseCachedParameters: true },
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.error('Failed to create suggested index', { message });
+      void vscode.window.showErrorMessage(`QueryAutopsy: ${message}`);
+    }
+  };
+
+  applyIndexHandlerRef.current = async (querySql, indexSql, mode) => {
+    await confirmAndApplyIndex({
+      querySql,
+      indexSql,
+      mode,
+      target: lastInspectionTarget,
+    });
+  };
+
   const webviewPresenter = new WebviewReportPresenter(
     context.extensionUri,
     logger,
@@ -214,18 +305,23 @@ export function createExtensionContainer(
           'Simulate Hypothetical Index is disabled in Untrusted Workspaces.',
         );
       }
+      const effectiveSql = resolveOriginalSql(querySql);
+      const cachedParams = getCachedParametersForSql(effectiveSql)?.values;
       try {
         return await simulateIndexUseCase.execute({
-          querySql,
+          querySql: effectiveSql,
           indexSql,
           baselineCost,
+          parameters: cachedParams,
         });
       } catch (err) {
         if (err instanceof MissingParametersError) {
-          const params = await promptForParameters(err.parameterIndices);
+          const params = await promptForParameters(err.parameterIndices, {
+            fingerprintSql: effectiveSql,
+          });
           if (params) {
             return simulateIndexUseCase.execute({
-              querySql,
+              querySql: effectiveSql,
               indexSql,
               baselineCost,
               parameters: params,
@@ -234,6 +330,24 @@ export function createExtensionContainer(
         }
         throw err;
       }
+    },
+    async (querySql, indexSql, mode) => {
+      await applyIndexHandlerRef.current?.(querySql, indexSql, mode);
+    },
+    () => {
+      if (!vscode.workspace.isTrusted) {
+        return {
+          allowed: false,
+          reason: 'Disabled in Untrusted Workspaces.',
+        };
+      }
+      if (activeProfileReadOnly) {
+        return {
+          allowed: false,
+          reason: 'Active profile is Read-Only locked.',
+        };
+      }
+      return { allowed: true };
     },
   );
 
@@ -387,12 +501,14 @@ export function createExtensionContainer(
     }
     await executeInspectionWithUi(
       inspectQueryUseCase,
-      sql,
+      resolveOriginalSql(sql),
       mode,
       configureHandler,
       logger,
       lastInspectionTarget,
       handleReportProduced,
+      undefined,
+      { reuseCachedParameters: true },
     );
   };
 
@@ -487,6 +603,80 @@ export function createExtensionContainer(
       },
     ),
     vscode.commands.registerCommand(
+      INSPECT_CODELENS_QUICKPICK_COMMAND,
+      async (args?: CodeLensInspectArgs) => {
+        if (!args || !args.sql.trim()) {
+          return;
+        }
+
+        interface LensActionItem extends vscode.QuickPickItem {
+          readonly action: 'estimate' | 'analyze' | 'copy';
+        }
+
+        const pick = await vscode.window.showQuickPick<LensActionItem>(
+          [
+            {
+              label: '$(eye) Estimate Plan (No Execution)',
+              description: 'EXPLAIN only — safe default',
+              action: 'estimate',
+            },
+            {
+              label: '$(play) Inspect Plan (ANALYZE + ROLLBACK)',
+              description: 'Measures actual rows, timings, and buffers safely',
+              action: 'analyze',
+            },
+            {
+              label: '$(clippy) Copy Extracted SQL',
+              description: 'Copy statement to clipboard',
+              action: 'copy',
+            },
+          ],
+          {
+            title: 'QueryAutopsy: Choose CodeLens Action',
+            ignoreFocusOut: true,
+          },
+        );
+
+        if (!pick) {
+          return;
+        }
+
+        if (pick.action === 'copy') {
+          await vscode.env.clipboard.writeText(args.sql);
+          void vscode.window.showInformationMessage(
+            'QueryAutopsy: Copied extracted SQL to clipboard.',
+          );
+          return;
+        }
+
+        if (!(await ensureWorkspaceTrusted('Inspect CodeLens Query', logger))) {
+          return;
+        }
+
+        await runInspectCodeLensCommand(
+          inspectQueryUseCase,
+          { ...args, mode: pick.action },
+          configureHandler,
+          logger,
+          handleReportProduced,
+        );
+      },
+    ),
+    vscode.commands.registerCommand(TOGGLE_CODELENS_MODE_COMMAND, async () => {
+      const cfg = vscode.workspace.getConfiguration('queryAutopsy');
+      const current = cfg.get<CodeLensDisplayMode>('codeLens.mode', 'inline');
+      const next: CodeLensDisplayMode =
+        current === 'inline' ? 'compact' : 'inline';
+      await cfg.update(
+        'codeLens.mode',
+        next,
+        vscode.ConfigurationTarget.Global,
+      );
+      void vscode.window.showInformationMessage(
+        `QueryAutopsy: CodeLens display set to "${next}".`,
+      );
+    }),
+    vscode.commands.registerCommand(
       COPY_SUGGESTED_INDEX_COMMAND,
       async (sql?: string) => {
         if (typeof sql === 'string' && sql.trim().length > 0) {
@@ -500,37 +690,14 @@ export function createExtensionContainer(
     vscode.commands.registerCommand(
       APPLY_SUGGESTED_INDEX_COMMAND,
       async (args?: ApplySuggestedIndexArgs) => {
-        if (!(await ensureWorkspaceTrusted('Create Suggested Index', logger))) {
-          return;
-        }
         if (!args || !args.indexSql.trim()) {
           return;
         }
-
-        const confirm = await vscode.window.showWarningMessage(
-          `Execute this index creation on your configured database?\n\n${args.indexSql}`,
-          { modal: true },
-          'Create Index & Re-analyze',
-        );
-        if (confirm !== 'Create Index & Re-analyze') {
-          return;
-        }
-
-        try {
-          await vscode.window.withProgress(
-            {
-              location: vscode.ProgressLocation.Notification,
-              title: 'QueryAutopsy: Creating suggested index...',
-              cancellable: false,
-            },
-            async () => applyIndexUseCase.execute(args.indexSql),
-          );
-
-          void vscode.window.showInformationMessage(
-            `QueryAutopsy: Created index (${args.indexSql})`,
-          );
-
-          const target: InspectionTarget = {
+        await confirmAndApplyIndex({
+          indexSql: args.indexSql,
+          querySql: args.querySql,
+          mode: args.mode,
+          target: {
             uri: vscode.Uri.parse(args.uri),
             range: new vscode.Range(
               args.startLine,
@@ -538,22 +705,8 @@ export function createExtensionContainer(
               args.endLine,
               args.endColumn,
             ),
-          };
-
-          await executeInspectionWithUi(
-            inspectQueryUseCase,
-            args.querySql,
-            args.mode,
-            configureHandler,
-            logger,
-            target,
-            handleReportProduced,
-          );
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger.error('Failed to create suggested index', { message });
-          void vscode.window.showErrorMessage(`QueryAutopsy: ${message}`);
-        }
+          },
+        });
       },
     ),
     vscode.commands.registerCommand(
@@ -579,6 +732,12 @@ export function createExtensionContainer(
     ),
     vscode.commands.registerCommand(TOGGLE_SLOW_QUERY_SORT_COMMAND, () =>
       slowQueriesTreeProvider.toggleSortAndRefresh(),
+    ),
+    vscode.commands.registerCommand(FILTER_SLOW_QUERIES_COMMAND, () =>
+      slowQueriesTreeProvider.promptFilter(),
+    ),
+    vscode.commands.registerCommand(CLEAR_SLOW_QUERY_FILTER_COMMAND, () =>
+      slowQueriesTreeProvider.clearFilter(),
     ),
     vscode.commands.registerCommand(
       INSPECT_SLOW_QUERY_COMMAND,

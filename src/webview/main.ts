@@ -482,6 +482,36 @@ function renderDiagnostics(payload: WebviewRenderPayload): void {
         actionRow.append(simBtn);
       }
 
+      if (report.engine !== 'duckdb') {
+        const applyBtn = el('button', 'btn-primary', 'Apply Index & Re-run');
+        applyBtn.type = 'button';
+        applyBtn.disabled = payload.canApplyIndex === false;
+        if (applyBtn.disabled && payload.applyIndexDisabledReason) {
+          applyBtn.title = payload.applyIndexDisabledReason;
+        } else {
+          applyBtn.title =
+            'Prompts confirmation before running CREATE INDEX, then re-inspects query for Before/After comparison';
+        }
+        applyBtn.setAttribute(
+          'aria-label',
+          `Apply suggested index on ${tableName} with confirmation and re-run`,
+        );
+        applyBtn.addEventListener('click', () => {
+          vscodeApi.postMessage({
+            type: 'APPLY_INDEX',
+            payload: {
+              querySql: report.sql,
+              indexSql: sqlToUse,
+              mode: report.mode,
+            },
+          });
+          announceStatus(
+            `Requesting confirmation to create index on ${tableName}`,
+          );
+        });
+        actionRow.append(applyBtn);
+      }
+
       sqlBox.append(pre, actionRow);
 
       const cachedSim = simulationResultsByIndexSql.get(sqlToUse);

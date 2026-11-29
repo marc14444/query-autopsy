@@ -2,6 +2,21 @@
 
 All notable changes to **QueryAutopsy** will be documented in this file.
 
+## [1.8.5] - 2026-11-29
+
+### Improved (Onboarding, Discoverability & End-to-End Diagnostic Workflow)
+- **Dedicated Activity Bar Container, Welcome Views & Walkthrough**:
+  - Added dedicated **QueryAutopsy** Activity Bar container ([`resources/activity-icon.svg`](./resources/activity-icon.svg)) hosting `Runtime Traces (N+1)` and `Slow Queries (Server)` instead of burying them at the bottom of Explorer.
+  - Added rich native `viewsWelcome` screens and a 3-step `Get Started with QueryAutopsy` Walkthrough (`Auto-Detect Local Databases`, `Setup Runtime Trace Bridge (N+1)`, `Configure Safe AI MCP Server`), returning empty roots in `TraceExplorerTreeProvider` / `SlowQueriesTreeProvider` idle states so actionable onboarding buttons render out of the box.
+- **CodeLens Compact Mode Option (`queryAutopsy.codeLens.mode`)**:
+  - Keeps both inline buttons (`Inspect Plan (ANALYZE)` + `Estimate Plan`) by default while adding `queryAutopsy.codeLens.mode: "compact"` (single lens opening an interactive QuickPick for `Estimate`, `ANALYZE`, or `Copy SQL`) and `QueryAutopsy: Toggle CodeLens Display Mode (Inline / Compact)`.
+- **Slow Queries Exploration & Safety Alignment**:
+  - Aligned single-click row selection in `Slow Queries (Server)` to safe **Estimate** mode (`queryAutopsy.estimateSlowQuery`), moving `Inspect Slow Query (ANALYZE)` to the context menu.
+  - Added client-side search & MySQL signal filters (`Filter Slow Queries` by SQL substring or `no-index` / `filesort` / `tmp-table`, with 1-click clear) and increased configurable default limit via `queryAutopsy.slowQueries.limit` (default: `25`).
+- **Session Parameter Memory & Direct Webview `Apply Index & Re-run`**:
+  - Cached confirmed prepared-statement parameters strictly in session RAM keyed by `normalizeSqlFingerprint(sql)` (zero disk writes, zero logging) to pre-fill prompts and eliminate repetitive prompts on re-runs.
+  - Added `Apply Index & Re-run` button directly on Webview index suggestion cards (PostgreSQL, MySQL, SQLite) with Read-Only Lock / Untrusted Workspace guards, modal DDL confirmation, and automatic re-inspection feeding the **Before / After** plan comparator.
+
 ## [1.8.4] - 2026-11-29
 
 ### Added (`marc14444/symfony-query-autopsy`, Small-Table Index Hints & IDE Setup Wizard)

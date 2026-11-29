@@ -10,6 +10,7 @@ import {
   type LoggerPort,
   MissingConnectionError,
   MissingParametersError,
+  normalizeSqlFingerprint,
   QueryExecutionError,
 } from '@query-autopsy/core';
 import * as vscode from 'vscode';
@@ -51,7 +52,49 @@ export interface InspectionTarget {
 export type ReportProducedCallback = (
   report: InspectionReport,
   target?: InspectionTarget,
+  executedRawSql?: string,
 ) => void;
+
+export interface CachedSqlParameters {
+  readonly rawInput: string;
+  readonly values: readonly unknown[];
+}
+
+const MAX_SESSION_PARAM_ENTRIES = 100;
+const sessionParameterCache = new Map<string, CachedSqlParameters>();
+
+export function getCachedParametersForSql(
+  sql: string,
+): CachedSqlParameters | undefined {
+  const key = normalizeSqlFingerprint(sql);
+  const hit = sessionParameterCache.get(key);
+  if (hit) {
+    sessionParameterCache.delete(key);
+    sessionParameterCache.set(key, hit);
+  }
+  return hit;
+}
+
+export function rememberParametersForSql(
+  sql: string,
+  rawInput: string,
+  values: readonly unknown[],
+): void {
+  const key = normalizeSqlFingerprint(sql);
+  if (sessionParameterCache.has(key)) {
+    sessionParameterCache.delete(key);
+  } else if (sessionParameterCache.size >= MAX_SESSION_PARAM_ENTRIES) {
+    const oldestKey = sessionParameterCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      sessionParameterCache.delete(oldestKey);
+    }
+  }
+  sessionParameterCache.set(key, { rawInput, values });
+}
+
+export function clearSessionParameterCache(): void {
+  sessionParameterCache.clear();
+}
 
 function parseParameterInput(
   rawInput: string,
@@ -109,8 +152,14 @@ function parseParameterInput(
   return parts;
 }
 
+export interface PromptParametersOptions {
+  readonly initialValue?: string | undefined;
+  readonly fingerprintSql?: string | undefined;
+}
+
 export async function promptForParameters(
   indices: readonly number[],
+  options?: PromptParametersOptions,
 ): Promise<readonly unknown[] | undefined> {
   const highestIndex = indices[indices.length - 1] ?? 1;
   const placeholderList = Array.from(
@@ -118,10 +167,16 @@ export async function promptForParameters(
     (_, i) => `val${i + 1}`,
   ).join(', ');
 
+  const cached = options?.fingerprintSql
+    ? getCachedParametersForSql(options.fingerprintSql)
+    : undefined;
+  const initialValue = options?.initialValue ?? cached?.rawInput ?? '';
+
   const raw = await vscode.window.showInputBox({
     title: 'QueryAutopsy: Query Parameters Required',
     prompt: `Enter values for ${indices.map((i) => `$${i}`).join(', ')} (comma-separated or JSON array e.g. [42, "pending"])`,
     placeHolder: placeholderList,
+    value: initialValue,
     ignoreFocusOut: true,
     validateInput: (val) => {
       try {
@@ -136,7 +191,11 @@ export async function promptForParameters(
   if (!raw) {
     return undefined;
   }
-  return parseParameterInput(raw, highestIndex);
+  const parsed = parseParameterInput(raw, highestIndex);
+  if (parsed && options?.fingerprintSql) {
+    rememberParametersForSql(options.fingerprintSql, raw, parsed);
+  }
+  return parsed;
 }
 
 function notifySummary(report: InspectionReport): void {
@@ -167,6 +226,11 @@ function notifySummary(report: InspectionReport): void {
   }
 }
 
+export interface ExecuteInspectionOptions {
+  readonly initialParameters?: readonly unknown[] | undefined;
+  readonly reuseCachedParameters?: boolean | undefined;
+}
+
 export async function executeInspectionWithUi(
   useCase: InspectQueryUseCase,
   rawSql: string,
@@ -176,7 +240,15 @@ export async function executeInspectionWithUi(
   target?: InspectionTarget,
   onReportProduced?: ReportProducedCallback,
   initialParameters?: readonly unknown[],
+  options?: ExecuteInspectionOptions,
 ): Promise<void> {
+  const effectiveInitialParameters =
+    initialParameters ??
+    options?.initialParameters ??
+    (options?.reuseCachedParameters
+      ? getCachedParametersForSql(rawSql)?.values
+      : undefined);
+
   const executeWithProgress = async (
     parameters?: readonly unknown[],
   ): Promise<InspectionReport> =>
@@ -193,8 +265,8 @@ export async function executeInspectionWithUi(
     );
 
   try {
-    const report = await executeWithProgress(initialParameters);
-    onReportProduced?.(report, target);
+    const report = await executeWithProgress(effectiveInitialParameters);
+    onReportProduced?.(report, target, rawSql);
     notifySummary(report);
   } catch (err) {
     if (err instanceof MissingConnectionError) {
@@ -213,7 +285,8 @@ export async function executeInspectionWithUi(
             logger,
             target,
             onReportProduced,
-            initialParameters,
+            effectiveInitialParameters,
+            options,
           );
         }
       }
@@ -221,13 +294,15 @@ export async function executeInspectionWithUi(
     }
 
     if (err instanceof MissingParametersError) {
-      const params = await promptForParameters(err.parameterIndices);
+      const params = await promptForParameters(err.parameterIndices, {
+        fingerprintSql: rawSql,
+      });
       if (!params) {
         return;
       }
       try {
         const report = await executeWithProgress(params);
-        onReportProduced?.(report, target);
+        onReportProduced?.(report, target, rawSql);
         notifySummary(report);
       } catch (retryErr) {
         const msg =
