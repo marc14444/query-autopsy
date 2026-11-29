@@ -265,4 +265,39 @@ describe('extractSqlBlocks', () => {
     expect(blocks[0]?.sourceKind).toBe('dbt-sql');
     expect(blocks[0]?.sql).toContain('JOIN raw.users');
   });
+
+  it('supports Doctrine DBAL MySQL :named placeholders, createNativeQuery, and offline interpolated <<<SQL heredocs', () => {
+    const doctrineRepo = `<?php
+      $q = $em->createNativeQuery('SELECT id FROM inscription WHERE etat = :etat', $rsm);
+      $sql = <<<SQL
+      SELECT e.id, SUM(d.montant) AS total
+      FROM {$tableInfo} d
+      INNER JOIN {$tableInscription} i ON d.inscription_id = i.id
+      WHERE d.etat = :etat
+      SQL;
+    `;
+
+    // Default extraction normalizes :named to ? for MySQL and keeps interpolated heredocs skipped for live EXPLAIN safety.
+    const mysqlCiBlocks = extractSqlBlocks(
+      doctrineRepo,
+      'php',
+      'src/Repository/InfoInscriptionRepository.php',
+      { targetEngine: 'mysql' },
+    );
+    expect(mysqlCiBlocks).toHaveLength(1);
+    expect(mysqlCiBlocks[0]?.sql).toBe(
+      'SELECT id FROM inscription WHERE etat = ?',
+    );
+
+    // Offline static check enables interpolated <<<SQL heredoc inspection without affecting double-quoted interpolation guards.
+    const checkBlocks = extractSqlBlocks(
+      doctrineRepo,
+      'php',
+      'src/Repository/InfoInscriptionRepository.php',
+      { targetEngine: 'mysql', includeInterpolatedSqlHeredocs: true },
+    );
+    expect(checkBlocks).toHaveLength(2);
+    expect(checkBlocks[1]?.sql).toContain('FROM php_ident_tableInfo d');
+    expect(checkBlocks[1]?.sql).toContain('WHERE d.etat = ?');
+  });
 });

@@ -22,6 +22,7 @@ import {
   type QueryExecutorPort,
   redactSqlLiterals,
   type ReportPresenterPort,
+  resolveTraceExplainParameters,
   type RuntimeSettings,
   sanitizeConnectionDisplayTarget,
   sanitizeSqlError,
@@ -743,6 +744,13 @@ export class McpFirewallServer {
         rows: entry.rows,
         sharedBlksHit: entry.sharedBlksHit,
         sharedBlksRead: entry.sharedBlksRead,
+        ...(entry.noIndexUsedCount !== undefined
+          ? { noIndexUsedCount: entry.noIndexUsedCount }
+          : {}),
+        ...(entry.sortRows !== undefined ? { sortRows: entry.sortRows } : {}),
+        ...(entry.createdTmpTables !== undefined
+          ? { createdTmpTables: entry.createdTmpTables }
+          : {}),
       })),
     };
   }
@@ -839,13 +847,19 @@ export class McpFirewallServer {
           }
 
           const needsParams = classified.parameterIndices.length > 0;
-          const params = needsParams ? candidate.bindings : undefined;
+          let params: readonly unknown[] | undefined = needsParams
+            ? candidate.bindings
+            : undefined;
+          let usedPlaceholderDefaults = false;
           if (needsParams && (!params || params.length === 0)) {
-            explainNotes.push({
-              fingerprint: candidate.fingerprint,
-              reason: 'Skipped parameterized trace query without recorded bindings.',
-            });
-            continue;
+            const resolved = resolveTraceExplainParameters(
+              candidate.rawSql,
+              classified.parameterIndices,
+              this.engine,
+              candidate.bindings,
+            );
+            params = resolved.parameters;
+            usedPlaceholderDefaults = resolved.usedPlaceholderDefaults;
           }
 
           const report = await this.inspectService.execute({
@@ -858,6 +872,7 @@ export class McpFirewallServer {
             fingerprint: candidate.fingerprint,
             ...(candidate.file ? { file: candidate.file } : {}),
             ...(candidate.line !== undefined ? { line: candidate.line } : {}),
+            ...(usedPlaceholderDefaults ? { usedPlaceholderDefaults: true } : {}),
             ...this.formatSafeInspectionPayload(report),
           });
         } catch (err) {

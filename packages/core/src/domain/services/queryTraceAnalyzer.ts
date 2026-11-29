@@ -816,7 +816,7 @@ export function analyzeQueryTraces(
         title: `N+1 Query Burst (${worstBurst.count}× identical queries in request "${worstBurst.requestId}")`,
         detail: `Query "${group.fingerprint}" executed ${worstBurst.count} times inside request "${worstBurst.requestId}" (${roundMs(worstBurst.totalMs)} ms cumulative)${group.burstRequestsCount > 1 ? ` across ${group.burstRequestsCount} triggering requests` : ''}.`,
         recommendation:
-          'Batch the lookup with JOIN / WHERE ... IN (...), ORM eager loading (e.g. Laravel with(), Prisma include, SQLAlchemy selectinload), or a request-scoped DataLoader, and verify an index supports the join/IN key.',
+          'Batch the lookup with JOIN / WHERE ... IN (...), ORM eager loading (e.g. Doctrine DQL JOIN/addSelect(), Laravel with(), Prisma include, SQLAlchemy selectinload), or a request-scoped DataLoader, and verify an index supports the join/IN key.',
       });
     }
 
@@ -983,6 +983,115 @@ export function selectExplainCandidatesForTrace(
   }
 
   return candidates;
+}
+
+export interface TraceExplainParametersResolution {
+  readonly parameters: readonly unknown[];
+  readonly usedPlaceholderDefaults: boolean;
+}
+
+const DATE_COLUMN_HINT_RE =
+  /(?:^|_)(?:date|time|at|jour|mois|debut|fin|naissance)(?:$|_)/i;
+const UUID_COLUMN_HINT_RE = /(?:^|_)uuid(?:$|_)/i;
+const NUMERIC_CONTEXT_KEYWORDS = new Set([
+  'LIMIT',
+  'OFFSET',
+  'TOP',
+  'FETCH',
+  'INTERVAL',
+]);
+const SKIPPABLE_LOOKBACK_WORDS = new Set([
+  'AND',
+  'OR',
+  'NOT',
+  'IN',
+  'IS',
+  'LIKE',
+  'ILIKE',
+  'BETWEEN',
+]);
+
+/**
+ * Resolves parameter bindings for `EXPLAIN` trace replay.
+ * When a dev trace omits bindings (`[]`) for zero-PII safety, generates neutral
+ * context-aware placeholders so `ESTIMATE` mode can inspect ORM plans instead of skipping.
+ */
+export function resolveTraceExplainParameters(
+  rawSql: string,
+  parameterIndices: readonly number[],
+  engine: DatabaseEngine = 'postgresql',
+  recordedBindings?: readonly unknown[],
+): TraceExplainParametersResolution {
+  if (parameterIndices.length === 0) {
+    return { parameters: [], usedPlaceholderDefaults: false };
+  }
+
+  const maxIndex = parameterIndices[parameterIndices.length - 1] ?? 0;
+  if (recordedBindings && recordedBindings.length >= maxIndex) {
+    return {
+      parameters: recordedBindings.slice(0, maxIndex),
+      usedPlaceholderDefaults: false,
+    };
+  }
+
+  const tokens = tokenizeSql(rawSql, engine).filter(
+    (t) => t.kind === 'token' && t.subkind !== undefined,
+  );
+  const placeholderByIndex = new Map<number, unknown>();
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok.subkind !== 'parameter' || tok.paramIndex === undefined) {
+      continue;
+    }
+    if (placeholderByIndex.has(tok.paramIndex)) {
+      continue;
+    }
+
+    const prevUpper = (tokens[i - 1]?.normalized ?? '').toUpperCase();
+    if (NUMERIC_CONTEXT_KEYWORDS.has(prevUpper)) {
+      placeholderByIndex.set(tok.paramIndex, 10);
+      continue;
+    }
+
+    let hintColumn = '';
+    for (let lookback = 1; lookback <= 6 && i - lookback >= 0; lookback++) {
+      const candidate = tokens[i - lookback]!;
+      if (candidate.subkind === 'parameter') {
+        continue;
+      }
+      if (candidate.subkind === 'word' || candidate.subkind === 'identifier') {
+        const cleaned = candidate.normalized.replace(/[`"[\]]/g, '');
+        if (!SKIPPABLE_LOOKBACK_WORDS.has(cleaned.toUpperCase())) {
+          hintColumn = cleaned;
+          break;
+        }
+      }
+    }
+
+    if (UUID_COLUMN_HINT_RE.test(hintColumn)) {
+      placeholderByIndex.set(
+        tok.paramIndex,
+        '00000000-0000-0000-0000-000000000000',
+      );
+    } else if (DATE_COLUMN_HINT_RE.test(hintColumn)) {
+      placeholderByIndex.set(tok.paramIndex, '2025-01-01');
+    } else if (/^(?:COUNT|SUM|AVG|MIN|MAX|ROW_NUMBER)$/i.test(hintColumn)) {
+      placeholderByIndex.set(tok.paramIndex, 1);
+    } else {
+      placeholderByIndex.set(tok.paramIndex, '1');
+    }
+  }
+
+  const defaults: unknown[] = [];
+  for (let idx = 1; idx <= maxIndex; idx++) {
+    defaults.push(placeholderByIndex.get(idx) ?? '1');
+  }
+
+  return {
+    parameters: defaults,
+    usedPlaceholderDefaults: true,
+  };
 }
 
 function escapeMdInline(text: string): string {

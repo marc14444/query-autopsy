@@ -182,9 +182,13 @@ export class MultiEngineSlowQueryReader implements SlowQueryPort {
           COUNT_STAR AS calls,
           SUM_TIMER_WAIT / 1000000000 AS total_exec_time_ms,
           AVG_TIMER_WAIT / 1000000000 AS mean_exec_time_ms,
-          SUM_ROWS_SENT AS rows_sent
+          SUM_ROWS_SENT AS rows_sent,
+          SUM_NO_INDEX_USED AS no_index_used_count,
+          SUM_SORT_ROWS AS sort_rows,
+          SUM_CREATED_TMP_TABLES AS created_tmp_tables
         FROM performance_schema.events_statements_summary_by_digest
         WHERE COUNT_STAR > 0
+          AND (DATABASE() IS NULL OR SCHEMA_NAME = DATABASE())
           AND DIGEST_TEXT IS NOT NULL
           AND UPPER(DIGEST_TEXT) NOT LIKE 'EXPLAIN%'
           AND UPPER(DIGEST_TEXT) NOT LIKE 'SHOW %'
@@ -216,6 +220,9 @@ export class MultiEngineSlowQueryReader implements SlowQueryPort {
             rows: Number(rec['rows_sent'] ?? 0) || 0,
             sharedBlksHit: 0,
             sharedBlksRead: 0,
+            noIndexUsedCount: Number(rec['no_index_used_count'] ?? 0) || 0,
+            sortRows: Number(rec['sort_rows'] ?? 0) || 0,
+            createdTmpTables: Number(rec['created_tmp_tables'] ?? 0) || 0,
           };
         })
         .filter((entry) => isInspectableSlowQuery(entry.query, 'mysql'));

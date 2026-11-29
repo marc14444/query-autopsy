@@ -481,5 +481,108 @@ describe('@query-autopsy/cli', () => {
       duckdbBadIo.io,
     );
     expect(duckdbBadCode).toBe(2);
+
+    // Verify `trace --explain-top` uses synthetic placeholders in ESTIMATE mode when ORM traces omit bindings
+    const paramTraceFile = path.join(dir, 'param_traces.jsonl');
+    await fs.writeFile(
+      paramTraceFile,
+      [1, 2, 3]
+        .map(() =>
+          JSON.stringify({
+            engine: 'sqlite',
+            sql: 'SELECT id FROM users WHERE email = ?',
+            bindings: [],
+            durationMs: 4.5,
+            requestId: 'req-orm-1',
+            file: 'src/Controller/UserController.php',
+            line: 18,
+          }),
+        )
+        .join('\n'),
+      'utf-8',
+    );
+    let paramEstimateStdout = '';
+    const paramEstimateIo: CliIo = {
+      readStdin: async () => '',
+      stdout: (t) => {
+        paramEstimateStdout += t;
+      },
+      stderr: () => undefined,
+      env: {},
+    };
+    const paramEstimateCode = await runCli(
+      [
+        'trace',
+        '--file',
+        paramTraceFile,
+        '--explain-top',
+        '1',
+        '--uri',
+        `sqlite://${dbPath}`,
+        '--fail-on',
+        'warning',
+        '--format',
+        'json',
+      ],
+      paramEstimateIo,
+    );
+    expect(paramEstimateCode).toBe(2);
+    const paramEstimateOut = JSON.parse(paramEstimateStdout) as {
+      placeholderEstimatedCount?: number;
+      explainedOffenders?: Array<{
+        report: { diagnostics: Array<{ ruleId: string }> };
+      }>;
+    };
+    expect(paramEstimateOut.placeholderEstimatedCount).toBe(1);
+    expect(
+      paramEstimateOut.explainedOffenders?.[0]?.report.diagnostics[0]?.ruleId,
+    ).toBe('SQLITE_FULL_TABLE_SCAN');
+
+    // Verify `--mode analyze` still refuses synthetic placeholders when bindings are absent
+    const paramAnalyzeIo = createTestIo();
+    await runCli(
+      [
+        'trace',
+        '--file',
+        paramTraceFile,
+        '--explain-top',
+        '1',
+        '--mode',
+        'analyze',
+        '--uri',
+        `sqlite://${dbPath}`,
+        '--format',
+        'json',
+      ],
+      paramAnalyzeIo.io,
+    );
+    const paramAnalyzeOut = JSON.parse(paramAnalyzeIo.getStdout()) as {
+      explainNotes?: Array<{ reason: string }>;
+    };
+    expect(paramAnalyzeOut.explainNotes?.[0]?.reason).toContain('ANALYZE mode');
+
+    // Verify offline `check` inspects PHP Doctrine <<<SQL heredocs with table interpolation
+    const doctrineRepoFile = path.join(dir, 'DoctrineRepo.php');
+    await fs.writeFile(
+      doctrineRepoFile,
+      `<?php
+        $sql = <<<SQL
+          SELECT d.id FROM {$table} d WHERE d.etat = :etat
+        SQL;
+      `,
+      'utf-8',
+    );
+    const doctrineCheckIo = createTestIo();
+    const doctrineCheckCode = await runCli(
+      ['check', '--file', doctrineRepoFile, '--engine', 'mysql', '--format', 'json'],
+      doctrineCheckIo.io,
+    );
+    expect(doctrineCheckCode).toBe(0);
+    const doctrineCheckOut = JSON.parse(doctrineCheckIo.getStdout()) as {
+      checkedCount: number;
+      passed: boolean;
+    };
+    expect(doctrineCheckOut.checkedCount).toBe(1);
+    expect(doctrineCheckOut.passed).toBe(true);
   });
 });

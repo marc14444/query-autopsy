@@ -1,10 +1,14 @@
 import {
   ApplyIndexService,
+  classifySqlStatement,
+  detectDatabaseEngineFromUri,
   type ExplainMode,
   FetchSlowQueriesService,
   type InspectionReport,
   InspectQueryService,
   MissingParametersError,
+  resolveProfileEngine,
+  resolveTraceExplainParameters,
   SimulateIndexService,
   type SlowQueryEntry,
 } from '@query-autopsy/core';
@@ -323,7 +327,33 @@ export function createExtensionContainer(
       if (!(await ensureWorkspaceTrusted('Inspect Trace Query Plan', logger))) {
         return;
       }
-      await inspectSqlInTemporaryDocument(sql, mode, bindings);
+      let effectiveBindings = bindings;
+      if (mode === 'estimate' && (!effectiveBindings || effectiveBindings.length === 0)) {
+        try {
+          const [activeProfile, connStr] = await Promise.all([
+            connectionConfig.getActiveProfile(),
+            connectionConfig.getConnectionString(),
+          ]);
+          const engine = activeProfile
+            ? resolveProfileEngine(activeProfile)
+            : connStr
+              ? detectDatabaseEngineFromUri(connStr)
+              : 'postgresql';
+          const classified = classifySqlStatement(sql, engine);
+          if (classified.parameterIndices.length > 0) {
+            const resolved = resolveTraceExplainParameters(
+              sql,
+              classified.parameterIndices,
+              engine,
+              bindings,
+            );
+            effectiveBindings = resolved.parameters;
+          }
+        } catch {
+          // Fall back to regular prompt handling if classification or config lookup fails.
+        }
+      }
+      await inspectSqlInTemporaryDocument(sql, mode, effectiveBindings);
     },
     onOpenSource: openTraceSourceTarget,
     getConfig: () => {

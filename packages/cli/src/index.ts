@@ -28,6 +28,7 @@ import {
   type QueryExecutorPort,
   type QueryTraceAnalysisResult,
   type ReportPresenterPort,
+  resolveTraceExplainParameters,
   type RuntimeSettings,
   sanitizeSqlError,
   selectExplainCandidatesForTrace,
@@ -548,6 +549,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           file: values.file,
           dir: values.dir,
           stdin: values.stdin === true,
+          engine: resolvedEngine,
         },
         io,
       );
@@ -691,6 +693,7 @@ async function runTraceCommand(
 
   const explainedItems: SarifSourceItem[] = [];
   const explainNotes: Array<{ readonly fingerprint: string; readonly reason: string }> = [];
+  let placeholderEstimatedCount = 0;
 
   if (opts.explainTop > 0) {
     if (!opts.dsn) {
@@ -744,13 +747,29 @@ async function runTraceCommand(
           }
 
           const needsParams = classified.parameterIndices.length > 0;
-          const params = needsParams ? candidate.bindings : undefined;
+          let params: readonly unknown[] | undefined = needsParams
+            ? candidate.bindings
+            : undefined;
+          let usedPlaceholders = false;
+
           if (needsParams && (!params || params.length === 0)) {
-            explainNotes.push({
-              fingerprint: candidate.fingerprint,
-              reason: 'Skipped parameterized trace query without recorded bindings.',
-            });
-            continue;
+            if (opts.mode === 'estimate') {
+              const resolved = resolveTraceExplainParameters(
+                candidate.rawSql,
+                classified.parameterIndices,
+                resolvedEngine,
+                candidate.bindings,
+              );
+              params = resolved.parameters;
+              usedPlaceholders = resolved.usedPlaceholderDefaults;
+            } else {
+              explainNotes.push({
+                fingerprint: candidate.fingerprint,
+                reason:
+                  'Skipped parameterized trace query without recorded bindings in ANALYZE mode (use --mode estimate).',
+              });
+              continue;
+            }
           }
 
           const report = await inspectService.execute({
@@ -758,6 +777,10 @@ async function runTraceCommand(
             mode: opts.mode,
             ...(params !== undefined ? { parameters: params } : {}),
           });
+
+          if (usedPlaceholders) {
+            placeholderEstimatedCount++;
+          }
 
           explainedItems.push({
             ...(candidate.file ? { file: candidate.file } : {}),
@@ -805,6 +828,7 @@ async function runTraceCommand(
                 })),
               }
             : {}),
+          ...(placeholderEstimatedCount > 0 ? { placeholderEstimatedCount } : {}),
           ...(explainNotes.length > 0 ? { explainNotes } : {}),
         },
         null,
@@ -819,6 +843,11 @@ async function runTraceCommand(
     if (explainedItems.length > 0) {
       io.stdout('\n### Explained Top Offenders\n\n');
       emitFormattedReports(explainedItems, 'markdown', io);
+      if (placeholderEstimatedCount > 0) {
+        io.stdout(
+          `_Estimated ${placeholderEstimatedCount} parameterized trace query(s) using neutral placeholder bindings (bindings omitted by zero-PII trace bridge)._\n`,
+        );
+      }
     }
     if (explainNotes.length > 0) {
       io.stdout('\n### Explain Skipped / Errors\n\n');
@@ -859,6 +888,7 @@ async function collectQueriesForCi(
     readonly file?: string | undefined;
     readonly dir?: string | undefined;
     readonly stdin: boolean;
+    readonly engine: DatabaseEngine;
   },
   io: CliIo,
 ): Promise<
@@ -896,7 +926,9 @@ async function collectQueriesForCi(
       continue;
     }
     const content = await fs.readFile(filePath, 'utf-8');
-    const blocks = extractSqlBlocks(content, langId, filePath);
+    const blocks = extractSqlBlocks(content, langId, filePath, {
+      targetEngine: input.engine,
+    });
     for (const block of blocks) {
       queries.push({
         sql: block.sql,
@@ -983,7 +1015,10 @@ async function runOfflineCheck(
       continue;
     }
 
-    const blocks = extractSqlBlocks(src.content, src.langId, src.file);
+    const blocks = extractSqlBlocks(src.content, src.langId, src.file, {
+      targetEngine: opts.engine,
+      includeInterpolatedSqlHeredocs: true,
+    });
     for (const block of blocks) {
       checkedCount++;
       try {
