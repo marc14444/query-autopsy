@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import type { McpFirewallServer } from './firewall.js';
 
 export interface JsonRpcRequest {
@@ -23,9 +24,24 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
   '2024-11-05',
 ] as const;
 
+function readMcpPackageVersion(): string {
+  try {
+    const req = createRequire(import.meta.url);
+    const pkg = req('../package.json') as { version?: unknown };
+    if (typeof pkg.version === 'string' && pkg.version.trim() !== '') {
+      return pkg.version.trim();
+    }
+  } catch {
+    // Fallback if package.json is unavailable in a custom bundle layout.
+  }
+  return '1.8.5';
+}
+
+export const MCP_SERVER_VERSION = readMcpPackageVersion();
+
 const SERVER_INFO = {
   name: '@query-autopsy/mcp',
-  version: '1.5.0',
+  version: MCP_SERVER_VERSION,
 };
 
 function isValidRpcId(id: unknown): id is string | number | null {
