@@ -339,10 +339,20 @@ describe('@query-autopsy/mcp Zero-Trust Firewall & stdio JSON-RPC', () => {
     expect(outputs).toHaveLength(4);
 
     const initResp = JSON.parse(outputs[0]!) as {
-      result: { protocolVersion: string; serverInfo: { name: string } };
+      result: {
+        protocolVersion: string;
+        serverInfo: { name: string; version: string };
+      };
     };
+    const mcpPkg = JSON.parse(
+      await fs.readFile(
+        path.join(process.cwd(), 'packages', 'mcp', 'package.json'),
+        'utf-8',
+      ),
+    ) as { version: string };
     expect(initResp.result.protocolVersion).toBe('2025-03-26');
     expect(initResp.result.serverInfo.name).toBe('@query-autopsy/mcp');
+    expect(initResp.result.serverInfo.version).toBe(mcpPkg.version);
 
     const listResp = JSON.parse(outputs[1]!) as {
       result: { tools: Array<{ name: string }> };

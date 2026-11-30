@@ -11,7 +11,7 @@ import {
   MultiEngineSlowQueryReader,
 } from '@query-autopsy/executors';
 import { McpFirewallServer } from './firewall.js';
-import { McpStdioTransport } from './server.js';
+import { MCP_SERVER_VERSION, McpStdioTransport } from './server.js';
 
 export interface ParsedMcpCliConfig {
   readonly help: boolean;
@@ -164,7 +164,7 @@ export async function main(
   }
 
   if (parsed.version) {
-    process.stderr.write('1.8.5\n');
+    process.stderr.write(`${MCP_SERVER_VERSION}\n`);
     return 0;
   }
 
